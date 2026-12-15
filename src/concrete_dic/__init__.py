@@ -1,0 +1,30 @@
+"""concrete_dic – 2D Digital Image Correlation for concrete structures.
+
+Stage 1 modules
+---------------
+io         image sequences and their timestamps
+calib      pixel -> mm scale
+engine     correlation engines (built-in reference engine, adapters for Pyvale / SUN-DIC)
+post       strain fields, crack maps, virtual gauges (length, crack width, rotation)
+sync       merging DIC results with external data (load cell, LVDT ...)
+plots      strain maps and time-series diagrams
+synthetic  speckle images with known deformation, for testing and validation
+"""
+
+from .io.images import ImageSequence, load_sequence
+from .calib.scale import Scale
+from .engine.base import DisplacementField, PointTracks
+from .engine.builtin import SubsetEngine
+from .post.strain import StrainField, compute_strain, crack_map
+from .post.gauges import Gauge, gauge_series, gauges_to_frame
+from .sync.external import load_external, merge_on_time
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "ImageSequence", "load_sequence", "Scale",
+    "DisplacementField", "PointTracks", "SubsetEngine",
+    "StrainField", "compute_strain", "crack_map",
+    "Gauge", "gauge_series", "gauges_to_frame",
+    "load_external", "merge_on_time",
+]

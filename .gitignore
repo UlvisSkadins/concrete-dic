@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+examples/output/
+# test data – keep large images out of git
+data/*
+!data/sample/
+data/sample/*
+!data/sample/README.md
+*.JPG
+*.jpg
+*.tif
+*.tiff
+*.CR2
+*.NEF
+*.ARW

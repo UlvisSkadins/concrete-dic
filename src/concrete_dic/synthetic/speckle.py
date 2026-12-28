@@ -127,3 +127,77 @@ def rigid_motion_sequence(angles_deg=(0, 0.5, 1.0, 2.0), shifts_px=((0, 0), (1.3
         Y = cy + sn * dx + c * dy
         images.append(s.sample(X, Y))
     return images
+
+
+def branched_crack_sequence(widths_px=(0, 1, 2, 4, 6), share: float = 0.4,
+                            separation_px: float = 90.0, junction=(210.0, 110.0),
+                            angle_deg: float = 0.0, slip_ratio: float = 0.0, rotation_deg=0.0,
+                            surface: SpeckleSurface | None = None, crack_grey: float = 15.0):
+    """Images of a crack that splits into two branches with a wedge between them.
+
+    Three rigid blocks: A stays still, B moves away from it by ``widths_px[k]``
+    along the crack normal, and the wedge W between the branches by ``share`` of
+    that. So the total opening is known everywhere, and a gauge that crosses only
+    the A–W branch sees ``share * widths_px[k]`` of it, with perfectly matching points.
+
+    Local coordinates: s along the crack, n along its normal from A to B, zero at
+    ``junction``. For s < 0 there is a single crack at n = 0. For s > 0 the branches
+    run apart at 45° until they are ``separation_px`` from each other, then parallel.
+
+    angle_deg     direction of the normal: 0 = to the right (vertical crack that
+                  branches downwards), positive = turned clockwise on screen
+    slip_ratio    sliding of B along the crack, as a part of the opening
+    rotation_deg  rotation of B about the junction (counter-clockwise on screen, one
+                  value, or one per image). The opening then varies along the crack.
+
+    Returns (images, true). ``true(k, X, Y)`` gives the exact (u, v) of reference points,
+    ``true.point(s, n)`` the image coordinates of a local point, ``true.normal`` the unit
+    normal and ``true.block(X, Y)`` 0 for A, 1 for W, 2 for B.
+    """
+    surf = surface or SpeckleSurface(width=420, height=420)
+    y, x = np.mgrid[0:surf.height, 0:surf.width].astype(float)
+    jx, jy = junction
+    a = np.radians(angle_deg)
+    nrm, tan = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+    rot = np.radians(np.broadcast_to(np.asarray(rotation_deg, float), len(widths_px)))
+    move = [w * (nrm + slip_ratio * tan) for w in widths_px]
+
+    def block(X, Y):
+        dx, dy = np.asarray(X, float) - jx, np.asarray(Y, float) - jy
+        s, n = dx * tan[0] + dy * tan[1], dx * nrm[0] + dy * nrm[1]
+        half = np.clip(s, 0, separation_px / 2)
+        return np.where(n < -half, 0, np.where(n >= half, 2, 1))
+
+    def motion(k, b):
+        """Rotation (cos, sin) and translation of block b in image k."""
+        t = rot[k] if b == 2 else 0.0
+        return np.cos(t), np.sin(t), (0.0, share, 1.0)[b] * move[k]
+
+    def true(k, X, Y):
+        X, Y = np.asarray(X, float), np.asarray(Y, float)
+        b, dx, dy = block(X, Y), X - jx, Y - jy
+        u, v = np.zeros(np.shape(X)), np.zeros(np.shape(X))
+        for i in range(3):
+            c, sn, d = motion(k, i)
+            u = np.where(b == i, c * dx + sn * dy + d[0] - dx, u)
+            v = np.where(b == i, -sn * dx + c * dy + d[1] - dy, v)
+        return u, v
+
+    images = []
+    for k in range(len(widths_px)):
+        X, Y, hit = np.zeros(x.shape), np.zeros(x.shape), np.zeros(x.shape, bool)
+        for i in range(3):
+            c, sn, d = motion(k, i)
+            dx, dy = x - jx - d[0], y - jy - d[1]
+            Xi, Yi = jx + c * dx - sn * dy, jy + sn * dx + c * dy
+            inside = block(Xi, Yi) == i
+            X[inside], Y[inside] = Xi[inside], Yi[inside]
+            hit |= inside
+        img = surf.sample(X, Y)
+        img[~hit] = crack_grey
+        images.append(img)
+
+    true.block = block
+    true.normal = nrm
+    true.point = lambda s, n: (jx + s * tan[0] + n * nrm[0], jy + s * tan[1] + n * nrm[1])
+    return images, true

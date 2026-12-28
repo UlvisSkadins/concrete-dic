@@ -12,6 +12,7 @@
 
 ### Added
 - `load_sequence(..., crop=(x0, y0, x1, y1))`, with `to_crop` and `to_full` to convert coordinates.
+- `branched_crack_sequence`: synthetic images of a crack that splits into two branches.
 
 ### Changed
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.

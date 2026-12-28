@@ -255,3 +255,11 @@ def test_images_that_are_not_required_do_not_mark_points_as_bad(w):
     assert ed.row_quality()[f"C:a{0:03d}"] > 0.9
     placed.tracks.quality[2] = 0.2
     assert ed.row_quality()[f"C:a{0:03d}"] == pytest.approx(0.2)
+
+
+def test_only_the_row_of_this_gauge_is_shown(w):
+    """Several gauges are tracked together; the window shows the row of the open one."""
+    other = GaugeStation("C_2", *w.at(230, -SEP / 2), *w.true.normal)
+    placed = place_gauges(ENGINE, w.images, [w.station, other], REACH, w.path)
+    names = w.editor(placed).row_quality()
+    assert names and all(n.startswith("C:") for n in names)

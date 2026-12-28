@@ -381,10 +381,11 @@ class GaugeEditor:
         return d if np.isfinite(d).all() else np.zeros(2)
 
     def row_quality(self) -> dict[str, float]:
-        """Lowest match quality of every candidate point over the required images."""
+        """Lowest match quality of the candidate points of this gauge over the required images."""
         k = [k for k, i in enumerate(self._frames) if i in self._all]
         q = np.nan_to_num(self.tracks.quality[k], nan=0.0).min(axis=0)
-        return {n: float(q[self.tracks.names.index(n)]) for n in self.candidates.points}
+        return {n: float(q[self.tracks.names.index(n)]) for n in self.candidates.points
+                if n.startswith(self.name + ":")}
 
     def values_px(self) -> dict[str, float]:
         """Opening and slip at the check image, and the opening across the traced crack."""

@@ -201,9 +201,9 @@ class GaugeWindow:
         self._artists = []
         ed, g = self.editor, self.editor.gauge
         edge = [patheffects.withStroke(linewidth=3, foreground="black")]
-        names = list(ed.candidates.points)
         k = ed._k
         quality = ed.row_quality()
+        names = list(quality)
         good = np.array([quality[n] >= g.min_quality for n in names])
         ref = np.array([ed.candidates.points[n] for n in names])
         now = ed.tracks.xy[k][[ed.tracks.names.index(n) for n in names]]

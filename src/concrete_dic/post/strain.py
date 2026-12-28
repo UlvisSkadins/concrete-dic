@@ -130,6 +130,8 @@ def crack_classes(strain: StrainField, image: int = -1, threshold: float = 2e-3,
     CRACKED: the chosen strain exceeds ``threshold``, or – when ``crack_quality`` is
     given – the correlation quality has dropped below that value (a subset cut by an
     open crack no longer matches well, so a quality drop is itself a crack indicator).
+    It must lie well below the usual quality on sound concrete, which on real images can
+    itself be under 0.95: check it first, and lower it or give None.
 
     FAILED: no match although the point is on the specimen. A wide crack does this,
     but so do spalling, shadows and anything that passes in front of the camera, so

@@ -203,7 +203,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
                  images=None, min_quality: float = 0.9, tol_px: float = 0.1,
                  tol_rel: float = 0.02, plateau_px: float | None = None,
                  strain: StrainField | None = None, strain_image: int = -1,
-                 threshold: float = 2e-3, look_ahead_px: float | None = None) -> AutoGauge:
+                 threshold: float = 2e-3, look_ahead_px: float | None = None,
+                 crack_quality: float | None = 0.95) -> AutoGauge:
     """Shortest gauge at ``station`` that contains the whole crack.
 
     images      : indices of the images in which the gauge must hold (default all). Include
@@ -216,6 +217,7 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
     strain      : if given, the strain map ``strain_image`` is searched for cracks up to
                   ``look_ahead_px`` (default two subsets) beyond the end of the rows.
                   Without it, a search that ends on a wedge cannot be recognised.
+    threshold, crack_quality : as in ``crack_map``, for that search
     """
     offs, subset = candidates.offsets_px, candidates.subset
     need = float(subset if plateau_px is None else plateau_px)
@@ -257,7 +259,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         c = np.round((station.x + sign * o * nrm[0] - strain.x[0]) / h).astype(int)
         r = np.round((station.y + sign * o * nrm[1] - strain.y[0]) / h).astype(int)
         inside = (c >= 0) & (c < len(strain.x)) & (r >= 0) & (r < len(strain.y))
-        cls = crack_classes(strain, strain_image, threshold)[r[inside], c[inside]]
+        cls = crack_classes(strain, strain_image, threshold,
+                            crack_quality=crack_quality)[r[inside], c[inside]]
         return bool(np.any((cls == CRACKED) | (cls == FAILED)))
 
     def side_result(side):

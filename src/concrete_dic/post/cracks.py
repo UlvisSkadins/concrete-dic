@@ -71,7 +71,7 @@ def _normals(xy: np.ndarray, sigma: float) -> np.ndarray:
 
 def trace_crack(strain: StrainField, rough_line, image: int = -1, search_px: float = 60.0,
                 threshold: float = 2e-3, component: str = "e1", smooth_px: float | None = None,
-                stiffness: float = 0.5) -> CrackPath:
+                stiffness: float = 0.5, crack_quality: float | None = 0.95) -> CrackPath:
     """Follow the crack closest to a rough line on the strain map of one image.
 
     rough_line : two or more (x, y) points [px], drawn roughly along the crack
@@ -79,6 +79,8 @@ def trace_crack(strain: StrainField, rough_line, image: int = -1, search_px: flo
     threshold  : strain above which a grid point is cracked, as in ``crack_map``
     smooth_px  : length over which the crack direction is averaged (default 5 grid steps)
     stiffness  : resistance against sideways jumps between neighbouring stations
+    crack_quality : as in ``crack_map``. Real images often match with less than 0.95 on
+                 sound concrete; use a lower value or None there.
 
     The line is the path of highest strain through all stations together, so one noisy
     point cannot pull it away. Failed subsets count as highest strain: a crack too wide
@@ -86,7 +88,7 @@ def trace_crack(strain: StrainField, rough_line, image: int = -1, search_px: flo
     not preferred only because its (meaningless) strain value is larger.
     """
     h = float(strain.x[1] - strain.x[0])
-    cls = crack_classes(strain, image, threshold, component)
+    cls = crack_classes(strain, image, threshold, component, crack_quality)
     cracked = (cls == CRACKED) | (cls == FAILED)
     cap = 5 * threshold
     e = np.clip(np.nan_to_num(strain.component(component)[image], nan=0.0), 0, cap)

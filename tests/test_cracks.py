@@ -66,6 +66,17 @@ def test_line_stops_at_the_crack_tip():
     np.testing.assert_allclose(path.xy[path.s < 170, 0], 205, atol=5)   # half a grid step
 
 
+def test_moderate_quality_is_not_a_crack_when_told_so():
+    """Real images match with e.g. 0.93 on sound concrete."""
+    x, y = np.arange(0, 400, 10.0), np.arange(0, 200, 10.0)
+    zero = np.zeros((2, len(y), len(x)))
+    strain = compute_strain(DisplacementField(x, y, zero, zero, np.full_like(zero, 0.93)))
+    line = [(20, 100), (380, 100)]
+    assert trace_crack(strain, line).found.any()                 # default limit 0.95
+    assert not trace_crack(strain, line, crack_quality=None).found.any()
+    assert not trace_crack(strain, line, crack_quality=0.8).found.any()
+
+
 def test_nearest_station(inclined):
     field, true = inclined
     path = trace_crack(compute_strain(field), [true.point(-40, 0), true.point(-300, 0)], image=2)

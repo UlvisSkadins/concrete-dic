@@ -34,12 +34,14 @@ LOG_COLUMNS = ["load_kN"]                      # columns to bring over
 LOG_OFFSET_S = 0.0                             # logger_time = image_time + offset
 
 POINT_NAMES = ["A", "B", "C", "D"]             # A–B across a crack, C–D for rotation ...
+# A crack gauge must span every branch of the crack – see auto_gauges in the README
 GAUGES = [Gauge("crack1", "A", "B"), Gauge("rot1", "C", "D")]
 
 SUBSET = 41                                    # px, ≥ 3 speckles across
 STEP = 15                                      # px, grid spacing for the field
 RUN_FIELD = True
 CRACK_THRESHOLD = 2e-3                         # e1 for crack map
+CRACK_QUALITY = 0.8                            # ZNCC below this is a crack; well below sound concrete
 OUT = TEST_DIR / "dic_results"
 # ===========================================================================
 
@@ -79,7 +81,8 @@ if RUN_FIELD:
     for k in range(1, len(seq)):
         fig, ax = plt.subplots(1, 2, figsize=(16, 5))
         plot_strain_map(strain, seq[k], frame=k, component="e1", ax=ax[0])
-        plot_crack_map(strain, seq[k], frame=k, threshold=CRACK_THRESHOLD, ax=ax[1])
+        plot_crack_map(strain, seq[k], frame=k, threshold=CRACK_THRESHOLD,
+                       crack_quality=CRACK_QUALITY, ax=ax[1])
         fig.tight_layout()
         fig.savefig(OUT / f"map_{k:03d}.png", dpi=110)
         plt.close(fig)

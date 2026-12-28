@@ -16,7 +16,13 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
-from ..engine.base import DisplacementField
+from ..engine.base import STATUS_FAILED, STATUS_OK, DisplacementField
+
+# Classes of ``crack_classes``
+NO_DATA = -1     # not requested, left the image, or nothing to compute a strain from
+INTACT = 0
+CRACKED = 1      # matched, but the strain or the drop in quality shows a crack
+FAILED = 2       # no match on the specimen: a wide crack, spalling, or something in front
 
 
 @dataclass
@@ -29,6 +35,7 @@ class StrainField:
     eyy: np.ndarray
     exy: np.ndarray  # tensor shear (γxy / 2)
     quality: np.ndarray | None = None  # ZNCC from the engine, same shape
+    status: np.ndarray | None = None   # STATUS_* from the engine, same shape
 
     @property
     def e1(self) -> np.ndarray:
@@ -68,6 +75,22 @@ def _nan_smooth(a: np.ndarray, sigma: float) -> np.ndarray:
     return out
 
 
+def _gradient(a: np.ndarray, h: float, axis: int) -> np.ndarray:
+    """Derivative that uses only valid neighbours.
+
+    Central difference where both neighbours are valid, one-sided where one is, NaN
+    where none is or the point itself is NaN. Without this a failed point would also
+    take the strain of its neighbours away and make the hole in the map wider.
+    """
+    a = np.moveaxis(a, axis, 0)
+    fwd = np.full(a.shape, np.nan)
+    bwd = np.full(a.shape, np.nan)
+    fwd[:-1] = (a[1:] - a[:-1]) / h
+    bwd[1:] = fwd[:-1]
+    g = np.where(np.isfinite(fwd), np.where(np.isfinite(bwd), 0.5 * (fwd + bwd), fwd), bwd)
+    return np.moveaxis(g, 0, axis)
+
+
 def compute_strain(field: DisplacementField, smooth: float = 0.0,
                    large_strain: bool = False) -> StrainField:
     """Strain from displacement gradients on the grid.
@@ -87,8 +110,8 @@ def compute_strain(field: DisplacementField, smooth: float = 0.0,
         v = _nan_smooth(field.v[k], smooth)
         if u.shape[0] < 2 or u.shape[1] < 2:
             continue
-        du_dy, du_dx = np.gradient(u, h)
-        dv_dy, dv_dx = np.gradient(v, h)
+        du_dy, du_dx = _gradient(u, h, 0), _gradient(u, h, 1)
+        dv_dy, dv_dx = _gradient(v, h, 0), _gradient(v, h, 1)
         if large_strain:
             exx[k] = du_dx + 0.5 * (du_dx ** 2 + dv_dx ** 2)
             eyy[k] = dv_dy + 0.5 * (du_dy ** 2 + dv_dy ** 2)
@@ -97,26 +120,52 @@ def compute_strain(field: DisplacementField, smooth: float = 0.0,
             exx[k] = du_dx
             eyy[k] = dv_dy
             exy[k] = 0.5 * (du_dy + dv_dx)
-    return StrainField(field.x, field.y, exx, eyy, exy, field.quality)
+    return StrainField(field.x, field.y, exx, eyy, exy, field.quality, field.status)
 
 
-def crack_map(strain: StrainField, image: int = -1, threshold: float = 2e-3,
-              component: str = "e1", crack_quality: float | None = 0.95) -> np.ndarray:
-    """Boolean map of grid points that are cracked.
+def crack_classes(strain: StrainField, image: int = -1, threshold: float = 2e-3,
+                  component: str = "e1", crack_quality: float | None = 0.95) -> np.ndarray:
+    """Class of every grid point: NO_DATA, INTACT, CRACKED or FAILED.
 
-    A point is cracked if the chosen strain exceeds ``threshold``, or – when
-    ``crack_quality`` is given – if its correlation quality has dropped below
-    that value (a subset cut by an open crack no longer matches well, so a
-    quality drop is itself a crack indicator).
+    CRACKED: the chosen strain exceeds ``threshold``, or – when ``crack_quality`` is
+    given – the correlation quality has dropped below that value (a subset cut by an
+    open crack no longer matches well, so a quality drop is itself a crack indicator).
+    It must lie well below the usual quality on sound concrete, which on real images can
+    itself be under 0.95: check it first, and lower it or give None.
+
+    FAILED: no match although the point is on the specimen. A wide crack does this,
+    but so do spalling, shadows and anything that passes in front of the camera, so
+    it is a class of its own.
 
     2e-3 (0.2 %) is well above the cracking strain of plain concrete
     (~0.1–0.15 ‰), so it marks open cracks rather than micro-cracking; tune it
     per test.
     """
     e = strain.component(component)[image]
-    cracked = np.nan_to_num(e, nan=0.0) > threshold
+    if strain.status is None:
+        ok, failed = np.isfinite(e), np.zeros(e.shape, bool)
+    else:
+        ok, failed = strain.status[image] == STATUS_OK, strain.status[image] == STATUS_FAILED
+    out = np.full(e.shape, NO_DATA, dtype=np.int8)
+    out[ok & np.isfinite(e)] = INTACT
+    # a matched point cut off from its neighbours by failed ones has no strain;
+    # it lies inside the failed zone and is not evidence of sound concrete
+    out[ok & ~np.isfinite(e) & ndimage.binary_dilation(failed)] = FAILED
+    out[ok & (np.nan_to_num(e, nan=0.0) > threshold)] = CRACKED
     if crack_quality is not None and strain.quality is not None:
-        q = strain.quality[image]
-        tracked = np.isfinite(strain.exx[image]) & (q > 0)   # lost points are not cracks
-        cracked |= (q < crack_quality) & tracked
-    return cracked
+        out[ok & (strain.quality[image] < crack_quality)] = CRACKED
+    out[failed] = FAILED
+    return out
+
+
+def crack_map(strain: StrainField, image: int = -1, threshold: float = 2e-3,
+              component: str = "e1", crack_quality: float | None = 0.95,
+              failed_as_cracked: bool = True) -> np.ndarray:
+    """Boolean map of grid points that are cracked (see ``crack_classes``).
+
+    Failed subsets count as cracked, because the widest cracks are exactly where the
+    correlation fails. Points outside the region of interest, or that left the image,
+    do not. ``failed_as_cracked=False`` leaves the failed ones out.
+    """
+    c = crack_classes(strain, image, threshold, component, crack_quality)
+    return (c == CRACKED) | (failed_as_cracked & (c == FAILED))

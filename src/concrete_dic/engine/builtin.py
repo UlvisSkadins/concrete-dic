@@ -26,7 +26,8 @@ import numpy as np
 from scipy import ndimage
 from skimage.registration import phase_cross_correlation
 
-from .base import DisplacementField, Engine, PointTracks
+from .base import (STATUS_FAILED, STATUS_NOT_REQUESTED, STATUS_OK, STATUS_OUTSIDE,
+                   DisplacementField, Engine, PointTracks)
 
 
 def _affine(p: np.ndarray) -> np.ndarray:
@@ -88,21 +89,24 @@ class SubsetEngine(Engine):
     # ---------------------------------------------------------------- helpers
     @staticmethod
     def _prepare(image: np.ndarray) -> np.ndarray:
-        return ndimage.spline_filter(np.asarray(image, dtype=np.float64), order=3)
+        # filtered in double precision, kept as float32: rounding is ~1e-5 grey levels
+        return ndimage.spline_filter(image, order=3, output=np.float32)
 
     def _inside(self, shape, x, y) -> bool:
-        m = self.half + 2
+        """Rough check of the centre during the iterations; ``_subset_inside`` decides at the end."""
+        m = self.half
         return m <= x < shape[1] - m and m <= y < shape[0] - m
 
-    def _subset_inside(self, shape, ref: _RefSubset, p) -> bool:
-        """All four corners of the deformed subset lie inside the image."""
+    def _subset_inside(self, shape, ref: _RefSubset, p, margin: float = 0.0) -> bool:
+        """All four corners of the deformed subset lie inside the image, ``margin`` px from the limit."""
         M = _affine(p)
         h = self.half
         c = np.array([[-h, -h, 1], [h, -h, 1], [-h, h, 1], [h, h, 1]], float)
         xy = c @ M.T
         xs, ys = ref.x0 + xy[:, 0], ref.y0 + xy[:, 1]
-        return bool(xs.min() >= 1 and ys.min() >= 1
-                    and xs.max() <= shape[1] - 2 and ys.max() <= shape[0] - 2)
+        lo, hi = 1 + margin, 2 + margin
+        return bool(xs.min() >= lo and ys.min() >= lo
+                    and xs.max() <= shape[1] - hi and ys.max() <= shape[0] - hi)
 
     def _warped(self, coeffs, ref: _RefSubset, p):
         M = _affine(p)
@@ -146,11 +150,30 @@ class SubsetEngine(Engine):
         zncc = float((ref.f0 @ g0) / (ref.df * dg)) if dg > 0 else 0.0
         return p, zncc
 
+    def _why_lost(self, shape, refs, pts, P, k, lost) -> np.ndarray:
+        """Status of the points ``lost`` in image ``k``: moved out of the image, or match failed.
+
+        Where the subset should be now is its last position plus the movement of the nearest
+        points that are still tracked. Grid points start at least 1 px inside the limit, so a
+        margin of 0.25 px covers the error of this estimate without catching points at rest.
+        """
+        out = np.full(len(lost), STATUS_FAILED, dtype=np.uint8)
+        ok = np.flatnonzero(np.isfinite(P[k, :, 0]) & np.isfinite(P[k - 1, :, 0]))
+        for n, i in enumerate(lost):
+            p, margin = P[k - 1, i], float(self.half)      # nothing near: was it about to leave?
+            if ok.size:
+                near = ok[np.argsort(((pts[ok] - pts[i]) ** 2).sum(axis=1))[:8]]
+                p, margin = p + np.median(P[k, near] - P[k - 1, near], axis=0), 0.25
+            if not self._subset_inside(shape, refs[i], p, margin):
+                out[n] = STATUS_OUTSIDE
+        return out
+
     def _run(self, images, pts: np.ndarray):
-        """Track an (n, 2) array of reference positions; returns positions, quality, shape params."""
+        """Track an (n, 2) array of reference positions; returns positions, quality, status."""
         n_img, n_pts = len(images), len(pts)
         P = np.full((n_img, n_pts, 6), np.nan)
         qual = np.zeros((n_img, n_pts))
+        status = np.full((n_img, n_pts), STATUS_OK, dtype=np.uint8)
         ref_coeffs = self._prepare(images[0])
         refs = [_RefSubset(ref_coeffs, x, y, self._dx, self._dy) for x, y in pts]
         P[0] = 0.0
@@ -168,10 +191,13 @@ class SubsetEngine(Engine):
                     p = np.full(6, np.nan)
                 P[k, i] = p
                 qual[k, i] = q
+            status[k] = status[k - 1]                      # a lost point stays lost
+            lost = np.flatnonzero((status[k] == STATUS_OK) & ~np.isfinite(P[k, :, 0]))
+            status[k, lost] = self._why_lost(img.shape, refs, pts, P, k, lost)
             if self.verbose:
                 print(f"image {k}/{n_img - 1}: median quality {np.nanmedian(qual[k]):.3f}")
         xy = pts[None, :, :] + P[:, :, [0, 3]]
-        return xy, qual, P
+        return xy, qual, status
 
     # ---------------------------------------------------------------- API
     def track_points(self, images, points: dict[str, tuple[float, float]]) -> PointTracks:
@@ -194,7 +220,7 @@ class SubsetEngine(Engine):
         if mask is not None:
             keep = mask[gy.astype(int), gx.astype(int)].astype(bool)
         pts = np.column_stack([gx[keep], gy[keep]])
-        xy, qual, _ = self._run(images, pts)
+        xy, qual, stat = self._run(images, pts)
 
         n = len(images)
         u = np.full((n,) + gx.shape, np.nan)
@@ -203,4 +229,6 @@ class SubsetEngine(Engine):
         u[:, keep] = xy[:, :, 0] - pts[None, :, 0]
         v[:, keep] = xy[:, :, 1] - pts[None, :, 1]
         q[:, keep] = qual
-        return DisplacementField(xs, ys, u, v, q)
+        status = np.full(u.shape, STATUS_NOT_REQUESTED, dtype=np.uint8)
+        status[:, keep] = stat
+        return DisplacementField(xs, ys, u, v, q, status)

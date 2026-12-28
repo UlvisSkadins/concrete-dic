@@ -5,7 +5,7 @@ from __future__ import annotations
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ..post.strain import StrainField, crack_map
+from ..post.strain import CRACKED, FAILED, StrainField, crack_classes
 
 
 def _extent(strain: StrainField):
@@ -41,15 +41,20 @@ def plot_strain_map(strain: StrainField, image: np.ndarray | None = None, frame:
 
 def plot_crack_map(strain: StrainField, image: np.ndarray | None = None, frame: int = -1,
                    threshold: float = 2e-3, crack_quality: float | None = 0.95, ax=None,
-                   color: str = "red", title: str | None = None):
-    """Grid points with e1 > threshold, in one colour over the image."""
+                   color: str = "red", title: str | None = None, failed_color: str = "orange"):
+    """Cracked grid points in ``color``, failed ones in ``failed_color``, over the image.
+
+    Failed points are nearly always a crack too wide to match, but look at the image:
+    spalling or an object in front of the specimen gives the same result.
+    """
     if ax is None:
         _, ax = plt.subplots(figsize=(10, 4))
     if image is not None:
         ax.imshow(image, cmap="gray")
-    m = crack_map(strain, frame, threshold, crack_quality=crack_quality)
-    rgba = np.zeros(m.shape + (4,))
-    rgba[m] = plt.matplotlib.colors.to_rgba(color)
+    c = crack_classes(strain, frame, threshold, crack_quality=crack_quality)
+    rgba = np.zeros(c.shape + (4,))
+    rgba[c == CRACKED] = plt.matplotlib.colors.to_rgba(color)
+    rgba[c == FAILED] = plt.matplotlib.colors.to_rgba(failed_color)
     ax.imshow(rgba, extent=_extent(strain), interpolation="nearest")
     idx = frame if frame >= 0 else strain.exx.shape[0] + frame
     ax.set_title(title or f"Crack map (ε₁ > {threshold * 100:.2g} %), image {idx}")

@@ -7,7 +7,8 @@ Clock alignment
 ---------------
 Camera clock and logger clock rarely agree. Either
 * give ``offset_s`` (logger_time = image_time + offset_s), found from a clear
-  event visible in both – e.g. the first load step or failure; or
+  event visible in both – e.g. the first load step or failure – or with
+  ``fit_time_offset`` from a displacement that DIC and a sensor both measured; or
 * use absolute timestamps in both and let ``merge_on_time`` subtract them.
 """
 

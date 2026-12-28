@@ -281,8 +281,10 @@ class AutoGauge:
         df["confirmed"] = self.ok
         return df
 
-    def slip_px(self, tracks: PointTracks) -> np.ndarray:
-        """Movement of side b along the crack relative to side a, at the crack, per image."""
+    def slip_px(self, tracks: PointTracks, images=None) -> np.ndarray:
+        """Movement of side b along the crack relative to side a, at the crack, per image
+        (or only for ``images``, positions in ``tracks``)."""
+        images = np.arange(tracks.xy.shape[0]) if images is None else np.atleast_1d(images)
         d = tracks[self.b.point][0] - tracks[self.a.point][0]
         along = np.array([-d[1], d[0]]) / np.hypot(*d)     # as sliding_mm in gauge_series
         index = {n: i for i, n in enumerate(tracks.names)}
@@ -292,10 +294,11 @@ class AutoGauge:
             lo, hi = s.rigid_px
             use = [(sign * o, index[n]) for j, o in enumerate(offs) if lo <= o <= hi
                    and (n := GaugeCandidates.point_name(self.name, side, j)) in index]
-            out = np.full(tracks.xy.shape[0], np.nan)
+            out = np.full(len(images), np.nan)
             if use:
                 x, i = np.array([u[0] for u in use]), [u[1] for u in use]
-                y, q = tracks.displacement[:, i] @ along, tracks.quality[:, i]
+                y = (tracks.xy[np.ix_(images, i)] - tracks.xy[0, i]) @ along
+                q = tracks.quality[np.ix_(images, i)]
                 for k in range(len(out)):
                     good = (q[k] >= self.min_quality) & np.isfinite(y[k])
                     # rows may lose points in later images; half of the part must remain

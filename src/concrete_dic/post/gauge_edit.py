@@ -105,8 +105,10 @@ def compare_branches(whole: AutoGauge, whole_tracks: PointTracks,
     part<i>_mm : opening of each branch gauge **in the direction of** ``whole``. This differs
                  from the width of that branch, which is perpendicular to the branch itself.
     between_mm : whole less the parts: strain, rotation and fine cracks of the concrete that no
-                 branch gauge covers, mostly the wedge between the branches. If the wedge moves
-                 as one body this is zero, wherever on it the inner points are.
+                 branch gauge covers, mostly the wedge between the branches. If nothing
+                 deforms or rotates this is zero, wherever on the wedge the inner points are.
+                 Rotation adds angle x distance between the lines of the gauges: 0.2° over
+                 10 mm is 0.03 mm.
     Lost points give NaN.
     """
     mm = (scale or Scale.identity()).mm_per_px
@@ -459,7 +461,9 @@ class GaugeEditor:
     def changed(self) -> bool:
         """Is this another gauge than the one the editor was opened with?"""
         st, a, b, *_ = self._start
-        return self.station != st or self.a_px != a or self.b_px != b
+        # what comes back from the file or from cropped coordinates differs in the last digits
+        now = (*vars(self.station).values(), self.a_px, self.b_px)
+        return not np.allclose(now[1:], (*vars(st).values(), a, b)[1:], rtol=0, atol=1e-6)
 
     @property
     def _k(self) -> int:
@@ -501,7 +505,7 @@ class GaugeEditor:
         s = np.array([self.station.nx, self.station.ny])
         n = n if n @ s >= 0 else -n
         return {"opening": float(rel @ s), "across_trace": float(rel @ n),
-                "slip": float(self.gauge.slip_px(self.tracks)[self._k])}
+                "slip": float(self.gauge.slip_px(self.tracks, self._k)[0])}
 
     def relative_px(self, image: int, gauge: AutoGauge | None = None) -> np.ndarray:
         """Movement of point b relative to point a up to ``image`` (x, y); NaN if not tracked."""
@@ -617,3 +621,10 @@ class GaugeEditor:
             "manual" if g.direction_by_hand else "traced", g.deviation_deg,
             self.station, self.a_px, self.b_px, r.original_station, r.original_a_px,
             r.original_b_px, r.original_status, r.subset, r.max_offset_px, r.note_for)
+
+    def commit(self, record: GaugeRecord) -> None:
+        """Go on from an accepted record: ``reset`` returns to it, and nothing is changed now."""
+        self.record = record
+        self._start = (self.station, self.a_px, self.b_px, self.by_hand, self.candidates,
+                       self.tracks, self._frames, self.complete)
+        self.gauge.manual = record.placement == "manual"

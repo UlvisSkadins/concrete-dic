@@ -19,8 +19,13 @@
 - `fit_time_offset`: clock offset between images and log from a displacement both have measured, with gain,
   residual, the range of offsets that fit, and a mark for images outside the log.
 - `fit_scale`: scale from several known distances, with the error of each and the spread.
-- `GaugeEditor` and `gauge_window.adjust_gauge`: adjust a crack gauge by hand, with the checks of the automatic
+- `find_branches`: finds and traces the other branches of a crack that splits.
+- A gauge for each branch (`neighbours` in `place_gauges`, `station_opposite`), with the status "confirmed, one branch".
+  `compare_branches` gives the opening across all branches, the part of each, and what lies between them.
+- `GaugeEditor` and `gauge_window.adjust_gauges`: adjust crack gauges by hand, with the checks of the automatic
   gauge after every change. A gauge that is not confirmed can be accepted with a reason, but not set to confirmed.
+  The window shows the whole crack with all its gauges, with zoom and scrolling. In a diagram of the width against
+  the distance from the crack, the points are dragged into the part where the width is constant.
 - `save_gauges`, `load_gauges` and `place_gauges`: keep the gauges in a file and use them again without a window.
   Their status is checked again, with a warning if it has changed.
 - `check_gauge`: check a gauge whose points are given.
@@ -31,6 +36,7 @@
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.
 - `examples/pc400_2_analysis.py` uses the new functions, gives every width perpendicular to the traced crack, keeps
   slow results in a cache, and writes to `results_v3/`. `--adjust` opens the window for the gauges named.
+  C4 is measured on each branch (C4-1, C4-2) and across both.
 
 ## 0.1.0 – 2026-12-15
 - Stage 1 scaffold: image I/O with EXIF times, scale, built-in IC-GN subset DIC engine,

@@ -68,23 +68,46 @@ When a gauge is not confirmed, `g.message` says why. Look at it, and move it if 
 from pathlib import Path
 
 from concrete_dic import GaugeEditor, load_gauges, place_gauges, save_gauges
-from concrete_dic.gauge_window import adjust_gauge
+from concrete_dic.gauge_window import adjust_gauges
 
 saved = load_gauges("gauges.json", seq.names[0]) if Path("gauges.json").exists() else {}
 placed = place_gauges(eng, seq, stations, 250, path, saved, strain=strain, crack_quality=None)
-editor = GaugeEditor(eng, seq, path, placed, "C1", strain=strain, crack_quality=None)
-record = adjust_gauge(editor, scale)          # None if the window was closed without accepting
-if record:
-    save_gauges(placed.records | {"C1": record}, "gauges.json", seq.names[0])
+editors = [GaugeEditor(eng, seq, path, placed, n, strain=strain, crack_quality=None) for n in placed.gauges]
+records = adjust_gauges(editors, scale)       # the accepted ones, by name
+save_gauges(placed.records | records, "gauges.json", seq.names[0])
 ```
 
-- Drag point a or b. They slide perpendicular to the traced crack, unless you unlock the direction.
+- **Pictures** (photo and strain map): the wheel zooms, dragging beside the gauges moves the picture. Click a gauge
+  to select it. Drag point a or b: they slide perpendicular to the traced crack, unless you unlock the direction.
   The white square moves the whole gauge along the crack.
+- **Diagram:** the crack is in the middle, a on the left, b on the right. Each curve is the width that would be
+  measured with that point at that distance. It is constant from the dashed line on. Drag a and b along the axis
+  into the green parts. In the pale part the width is constant at the largest opening, but not in every image.
 - The status always comes from the checks. You can accept a gauge that is not confirmed, with a reason, and
   it stays "not confirmed". The same holds for every gauge with a direction set by hand.
 - Later runs give `saved` to `place_gauges`: no window opens, the points are used again and checked again.
   To return to automatic placement, delete the gauge from the file.
+- With several gauges pass `on_accept` to save each one at once: the window stays open.
 - For cropped images pass `seq.to_full` to `save_gauges` and `seq.to_crop` to `load_gauges`.
+
+Where a crack splits, each branch can have its own gauge, perpendicular to that branch:
+
+```python
+from concrete_dic import compare_branches, find_branches, station_opposite
+
+upper = find_branches(strain, path, 250, crack_quality=None)[0]      # the longest one; look at it on the map
+one = stations[0]
+two = station_opposite("C1-2", one, upper, 250)                      # opposite the first gauge
+placed = place_gauges(eng, seq, [one, two], 250, {"C1": path, "C1-2": upper},
+                      neighbours={"C1": [upper], "C1-2": [path]}, strain=strain, crack_quality=None)
+g1, g2 = placed.gauges.values()               # "confirmed, one branch"
+total = placed.wholes["C1"]                   # across both, on the line of the first
+print(compare_branches(total, placed.tracks, [(g1, placed.tracks), (g2, placed.tracks)], scale))
+```
+
+- `between_mm` is what the two gauges leave out: strain, fine cracks and rotation of the concrete between them.
+- The widths of the branches do not add up to the total by themselves, because their directions differ.
+  `compare_branches` takes all of them in the direction of the total.
 
 `crack_quality` is the match quality below which a point counts as cracked (default 0.95). Real images may
 match with less than that on sound concrete; `None` uses the strain only.
@@ -104,12 +127,12 @@ src/concrete_dic/
   engine/     base.py (interface + result types), builtin.py (IC-GN subset DIC), adapters.py (Pyvale / SUN-DIC – stage 2)
   post/       strain.py (strain, principal strains, crack map), gauges.py (length, crack width, rotation),
               cracks.py (crack tracing), autogauge.py (gauges that contain every branch),
-              gauge_edit.py (adjusting them by hand, saving them)
+              gauge_edit.py (adjusting them by hand, one gauge per branch, saving them)
   sync/       external data (CSV/Excel) interpolated onto image times, clock offset from a sensor
   plots/      strain/crack maps, diagrams
   synthetic/  speckle images with known crack opening / rotation – tests and validation
   pick.py     click points and ROI on the reference image
-  gauge_window.py  window for adjusting a crack gauge
+  gauge_window.py  window for looking at the crack gauges and adjusting them
 examples/     demo_synthetic.py, run_test_template.py, pc400_2_analysis.py (first real beam)
 tests/        pytest
 docs/         test-setup checklist, roadmap
@@ -125,7 +148,8 @@ docs/         test-setup checklist, roadmap
   it also contains the rotation of the sides times the gauge length. The slip is extrapolated to the crack, so
   it is noisier than the width. Its scatter before cracking shows how much.
 - A crack gauge must span **every branch** of the crack. Points that match perfectly do not prove it:
-  the opening must stay constant when the gauge is made longer.
+  the opening must stay constant when the gauge is made longer. The exception is a gauge on one of several traced
+  branches. Its status says "one branch", and the total across all branches is given beside it.
 - The sides of an inclined crack also slide, so its opening depends on the direction of the gauge.
   State the direction together with the width.
 - Failed subsets count as cracked in the crack map and are drawn in orange.

@@ -12,10 +12,12 @@ Inputs (edit SETTINGS), all in data/PC-400-2/, which git ignores, except the ima
   * PC-400-2_gauges.json – the crack gauges, written by this script
 
 Run:     python examples/pc400_2_analysis.py                      no window
-         python examples/pc400_2_analysis.py --adjust C1 C4       adjust these gauges first
+         python examples/pc400_2_analysis.py --adjust C4-1        window with this gauge first
 Output:  data/PC-400-2/results_v3/  (CSV + figures)
 
 Width = opening perpendicular to the traced crack. Slip = movement along it, at the crack.
+Where the crack has split, C4-1 and C4-2 measure one branch each, and C4 the opening across both on
+the line of C4-1. C4.between_mm is what the two branch gauges leave out.
 Tracking takes a few minutes the first time. It is kept in CACHE, which may be deleted.
 """
 
@@ -26,16 +28,16 @@ import hashlib
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import replace
 from pathlib import Path
 
 import matplotlib
 import numpy as np
 
 from concrete_dic import (DisplacementField, Gauge, GaugeEditor, GaugeStation, PointTracks,
-                          SubsetEngine, compute_strain, fit_scale, fit_time_offset,
-                          gauges_to_frame, load_external, load_gauges, load_sequence,
-                          merge_on_time, place_gauges, save_gauges, trace_crack)
+                          SubsetEngine, compare_branches, compute_strain, find_branches, fit_scale,
+                          fit_time_offset, gauges_to_frame, load_external, load_gauges,
+                          load_sequence, merge_on_time, place_gauges, save_gauges,
+                          station_opposite, trace_crack)
 from concrete_dic.engine import base, builtin
 
 # ============================== SETTINGS ===================================
@@ -66,9 +68,8 @@ CRACKS = {
               surface=(1870, 1570, 3290, 2486),
               maps=(5032, 5080, 5128, 5176, 5200, 5230, 5232, 5234, 5236, 5260, 5284)),
 }
-# Second value at the same place, reported only as a note: C4 is given for the two main
-# branches, and this one stays automatic, with the thin cracks beside them inside.
-NOTES = {"C4_with_thin_cracks": "C4"}
+# Where the crack has split: one gauge on each branch, the second opposite the first one
+SPLIT = {"C4": ("C4-1", "C4-2")}
 # ===========================================================================
 
 
@@ -143,23 +144,50 @@ class Crack:
         self.strain = compute_strain(field.masked(0.8))
         line = json.loads((DATA / s["line"]).read_text("utf-8"))["line"]
         self.path = trace_crack(self.strain, seq.to_crop(line), search_px=60, **MAP)
-        self.stations = [GaugeStation.on_path(g, self.path, seq.to_crop(np.add(old[g + "a"], old[g + "b"]) / 2))
+        self.stations = [GaugeStation.on_path(SPLIT[g][0] if g in SPLIT else g, self.path,
+                                              seq.to_crop(np.add(old[g + "a"], old[g + "b"]) / 2))
                          for g in s["gauges"]]
-        self.stations += [replace(st, name=n) for n, main in NOTES.items()
-                          for st in self.stations if st.name == main]
+        self.paths, self.neighbours = {st.name: self.path for st in self.stations}, {}
         self.checks = dict(required_images=list(range(self.last + 1)), min_quality=QMIN,
                            strain=self.strain, **MAP)
 
+    def split(self, saved):
+        """Add the second gauge where the crack has split, on the longest branch opposite the first."""
+        for first, second in SPLIT.values():
+            if first not in self.paths or second in self.paths:
+                continue
+            st = saved[first].station if first in saved else next(s for s in self.stations if s.name == first)
+            for branch in find_branches(self.strain, self.path, MAX_OFFSET, **MAP):
+                try:
+                    self.stations.append(station_opposite(second, st, branch, MAX_OFFSET))
+                except ValueError:                         # this branch is somewhere else
+                    continue
+                self.paths[second] = branch
+                self.neighbours |= {first: [branch], second: [self.path]}
+                break
+            else:
+                raise ValueError(f"No second branch found opposite {first}")
+
     def place(self, pool, saved):
+        self.split(saved)
         self.placed = place_gauges(SubsetEngine(subset=GAUGE_SUBSET), self.seq, self.stations, MAX_OFFSET,
-                                   self.path, saved, NOTES, roi=self.roi,
+                                   self.paths, saved, roi=self.roi, neighbours=self.neighbours,
                                    track=lambda p: track_rows(pool, p), **self.checks)
         return self.placed.records
 
-    def editor(self, name) -> GaugeEditor:
-        return GaugeEditor(SubsetEngine(subset=GAUGE_SUBSET), self.seq, self.path, self.placed, name,
-                           quick_images=[IMAGES.index(n) for n in self.settings["maps"]],
-                           roi=self.roi, **self.checks)
+    def editors(self) -> list[GaugeEditor]:
+        out = []
+        for name in self.placed.gauges:
+            out.append(GaugeEditor(SubsetEngine(subset=GAUGE_SUBSET), self.seq, self.paths[name],
+                                   self.placed, name, neighbours=self.neighbours.get(name),
+                                   quick_images=[IMAGES.index(n) for n in self.settings["maps"]],
+                                   share=out[0] if out else None, roi=self.roi, **self.checks))
+        return out
+
+    def totals(self):
+        """(name, gauge across both branches, the two gauges) where the crack has split."""
+        return [(n, self.placed.wholes[one], [self.placed.gauges[one], self.placed.gauges[two]])
+                for n, (one, two) in SPLIT.items() if one in self.placed.wholes]
 
 
 def crack_gauges(seq, scale, old, adjust=(), pool=None):
@@ -174,14 +202,16 @@ def crack_gauges(seq, scale, old, adjust=(), pool=None):
     if set(records) != known:
         save_gauges(records, GAUGE_FILE, ref, seq.to_full)
     if adjust:
-        from concrete_dic.gauge_window import adjust_gauge
-        for name in adjust:
-            c = next(c for c in cracks if name in c.placed.records)
-            r = adjust_gauge(c.editor(name), scale)
-            print(f"{name}: " + ("left as it was" if r is None else f"saved, {r.status}"))
-            if r is not None:
-                records[name] = r
-                save_gauges(records, GAUGE_FILE, ref, seq.to_full)
+        from concrete_dic.gauge_window import adjust_gauges
+
+        def save(r):
+            records[r.name] = r
+            save_gauges(records, GAUGE_FILE, ref, seq.to_full)
+            print(f"{r.name}: saved, {r.status}")
+        for c in cracks:                                   # one window per crack, with all its gauges
+            first = [n for n in adjust if n in c.placed.records]
+            if first:
+                adjust_gauges(c.editors(), scale, first[0], save)
         for c in cracks:
             records |= c.place(pool, records)
     return cracks
@@ -234,6 +264,14 @@ def main(adjust=()):
                 curve[f"length_mm_moving_{side}"] = scale.to_mm(length)
                 curve[f"opening_mm_moving_{side}"] = scale.to_mm(opening)
             curve.to_csv(OUT / f"length_curve_{name}.csv", index=False)
+        for name, whole, parts in c.totals():
+            t = c.placed.tracks
+            s = whole.series(t, scale, allow_unconfirmed=True)
+            for q in ("opening_mm", "slip_mm", "quality"):
+                res[f"{name}.{q}"] = s[q]
+            res[f"{name}.confirmed"] = s["confirmed"] & (res["image"] <= c.last)
+            res[f"{name}.between_mm"] = compare_branches(whole, t, [(g, t) for g in parts], scale)["between_mm"]
+            print(f"{name}, across both branches: " + whole.describe(scale).split(": ", 1)[1])
 
     # machine log
     log = load_external(DATA / "PC-400-2.csv", time_col="time_s")
@@ -245,7 +283,8 @@ def main(adjust=()):
     res = merge_on_time(res, log, ["load_kN", "midspan_deflection_mm"], offset_s=off.offset_s)
     res["in_log"] = off.in_log
     res.to_csv(OUT / "PC-400-2_dic_results.csv", index=False)
-    cols = [f"{n}.{q}" for c in cracks for n in c.placed.gauges for q in ("opening_mm", "slip_mm")]
+    cols = [f"{n}.{q}" for c in cracks for n in [*c.placed.gauges, *(t[0] for t in c.totals())]
+            for q in ("opening_mm", "slip_mm", "between_mm")]
     print(res.loc[sorted({c.last for c in cracks}), ["file", "load_kN", "deflection_dic_mm",
           "midspan_deflection_mm"] + [c for c in cols if c in res]].T.to_string())
     figures(seq, scale, cracks, res, log)
@@ -259,29 +298,35 @@ def figures(seq, scale, cracks, res, log):
     for ax, c in zip(axs, cracks):
         n = c.settings["maps"][-1]
         plot_crack_map(c.strain, seq[IMAGES.index(n)], ax=ax, title=f"Crack map, DSC{n:05d}", **MAP)
-        ax.plot(*c.path.xy.T, "-", color="cyan", lw=1.5)
+        for path in c.paths.values():
+            ax.plot(*path.xy.T, "-", color="cyan", lw=1.5)
         for name, g in c.placed.gauges.items():
-            if g.a.point and g.b.point and name not in NOTES:
+            if g.a.point and g.b.point:
                 a, b = (c.placed.tracks[p][0] for p in (g.a.point, g.b.point))
                 ax.plot(*np.transpose([a, b]), "o-" if g.ok else "o--", color="blue", ms=4)
                 ax.annotate(name, b, color="blue", xytext=(5, 5), textcoords="offset points")
     fig.tight_layout()
     fig.savefig(OUT / "crack_maps.png", dpi=110)
 
-    named = [(n, g) for c in cracks for n, g in c.placed.gauges.items() if n not in NOTES]
-    fig, axs = plt.subplots(2, 3, figsize=(14, 7.5))
+    named = [(n, g) for c in cracks for n, g in c.placed.gauges.items()]
+    fig, axs = plt.subplots(2, 4, figsize=(18, 7.5), squeeze=False)
+    for ax in axs.flat[len(named):]:
+        ax.set_visible(False)
     for (name, g), ax in zip(named, axs.flat):
-        for side, color in (("a", "#257de0"), ("b", "#f47230")):
-            length, opening = g.side_curve(side)
-            ax.plot(scale.to_mm(length), scale.to_mm(opening), ".-", color=color, label=f"point {side} moved")
-        ax.axvline(scale.to_mm(g.length_px), color="grey", ls="--", label="this gauge")
-        ax.set(xlabel="Gauge length (mm)", ylabel="Opening (mm)",
-               title=name + (", by hand" if g.manual else "") + ("" if g.ok else " – not confirmed"))
+        for side, sign, color in (("a", -1, "#257de0"), ("b", 1, "#f47230")):
+            s, w = getattr(g, side), scale.to_mm(g.side_curve(side)[1])
+            ax.plot(sign * scale.to_mm(g.curve["offset_px"]), w, ".-", color=color)
+            ax.plot(sign * scale.to_mm(s.offset_px), 0, "o", color=color, ms=9, clip_on=False, zorder=5,
+                    label=f"point {side}")
+            ax.axvline(sign * scale.to_mm(s.plateau_px[0]), color="green", ls="--", lw=1)
+        ax.axvline(0, color="black", lw=2)
+        ax.set(xlabel="Distance from the crack (mm), a left, b right", ylabel="w (mm)",
+               title=name + (", by hand" if g.manual else "") + f" – {g.status}")
         ax.set_ylim(min(0, ax.get_ylim()[0]), 1.1 * ax.get_ylim()[1])
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(OUT / "opening_against_length.png", dpi=120)
+    fig.savefig(OUT / "width_against_distance.png", dpi=110)
 
     fig, axs = plt.subplots(1, 4, figsize=(18, 4.2))
     for i, (name, g) in enumerate(named):
@@ -308,8 +353,8 @@ def figures(seq, scale, cracks, res, log):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description="Crack widths, slip and deflection of PC-400-2")
     p.add_argument("--adjust", nargs="+", default=[], metavar="GAUGE",
-                   choices=[g for c in CRACKS.values() for g in c["gauges"]],
-                   help="open a window for these gauges first, e.g. --adjust C1 C4")
+                   choices=[n for c in CRACKS.values() for g in c["gauges"] for n in SPLIT.get(g, (g,))],
+                   help="open the window of the crack with this gauge, e.g. --adjust C4-1 or C4-1 D1")
     adjust = p.parse_args().adjust
     matplotlib.use("TkAgg" if adjust else "Agg")
     main(adjust)

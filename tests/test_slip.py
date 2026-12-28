@@ -99,3 +99,15 @@ def test_no_slip_from_a_short_part_far_away():
     g = choose_gauge(t, c, st)
     assert g.ok and g.b.rigid_px[0] > 2 * (g.b.rigid_px[1] - g.b.rigid_px[0])
     assert np.isnan(g.series(t)["slip_mm"].iloc[1])
+
+
+def test_reported_change_is_the_one_that_decides():
+    """A side that is "short" because of an earlier image states the change in that image."""
+    t, c, st = ideal(lambda o: (6.0, 0.0))
+    b = np.array([":b" in n for n in t.names])
+    o = np.where(b, t.xy[0, :, 0] - 500, 0)
+    first = t.xy[0].copy()
+    first[b, 0] += np.where(o[b] < 80, 0.25, 1.0)
+    t = PointTracks(t.names, np.stack([t.xy[0], first, t.xy[1]]), np.ones((3, len(t.names))))
+    g = check_gauge(t, c, st, 40, 40)
+    assert g.b.status == "short" and g.b.missed_px == pytest.approx(0.75)

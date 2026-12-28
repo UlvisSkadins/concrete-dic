@@ -203,8 +203,8 @@ class GaugeWindow:
         edge = [patheffects.withStroke(linewidth=3, foreground="black")]
         names = list(ed.candidates.points)
         k = ed._k
-        q = ed.tracks.quality[:, [ed.tracks.names.index(n) for n in names]]
-        good = q.min(axis=0) >= g.min_quality
+        quality = ed.row_quality()
+        good = np.array([quality[n] >= g.min_quality for n in names])
         ref = np.array([ed.candidates.points[n] for n in names])
         now = ed.tracks.xy[k][[ed.tracks.names.index(n) for n in names]]
         for ax, row in ((self.ax_photo, now), (self.ax_map, ref)):

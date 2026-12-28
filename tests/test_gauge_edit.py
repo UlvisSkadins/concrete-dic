@@ -244,3 +244,14 @@ def test_saved_gauge_can_be_adjusted_again(w, tmp_path):
     r = ed.accept("past branch 2 now")
     assert r.placement == "manual" and r.status == "confirmed"
     assert r.original_b_px == pytest.approx(w.placed.records["C"].b_px, abs=0.002)
+
+
+def test_images_that_are_not_required_do_not_mark_points_as_bad(w):
+    """Points lost after the last required image are still good points."""
+    placed = w.place(required_images=[0, 1, 2])
+    placed.tracks.quality[4] = 0.2
+    ed = w.editor(placed, required_images=[0, 1, 2])
+    assert ed.gauge.ok
+    assert ed.row_quality()[f"C:a{0:03d}"] > 0.9
+    placed.tracks.quality[2] = 0.2
+    assert ed.row_quality()[f"C:a{0:03d}"] == pytest.approx(0.2)

@@ -124,7 +124,8 @@ class GaugeSide:
              what a gauge ending there would have shown
     rigid_px : constant part at the check image that holds the point, where this side moves
              as one body; NaN if it is shorter than a subset
-    missed_px : opening between the point and the end of the row, for "short"
+    missed_px : for "short", opening between the point and the end of the row, in the image
+             where it is largest
     """
 
     status: str
@@ -142,7 +143,7 @@ _REASON = {
     "no_match": "too few points match",
     "lost_beyond": "points beyond {hi:.0f} {u} do not match, there may be another branch",
     "crack_beyond": "there is a crack just beyond the search",
-    "short": "further out than this point the opening changes by another {missed:.2f} {u}",
+    "short": "further out than this point the opening changes by up to another {missed:.2f} {u}",
     "bad_point": "this point does not match well enough",
 }
 _ADVICE = {
@@ -414,7 +415,7 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
             pick = at
             if at < first:
                 status = "short"
-                missed = float(abs(p[kc, at] - far[side][kc]))
+                missed = float(np.max(np.abs(p[:, at] - far[side])))
             if not good[at]:
                 status = "bad_point"
         # at the largest opening, not over all images: small early movements near the crack

@@ -16,6 +16,9 @@
 - `trace_crack`: centre line and direction of a crack from the strain map, starting from a rough line.
 - `auto_gauges`: crack gauges that lengthen until every branch is inside, with the opening-against-length
   curve as evidence. They report when this cannot be shown, for example near an edge.
+- `fit_time_offset`: clock offset between images and log from a displacement both have measured, with gain,
+  residual, the range of offsets that fit, and a mark for images outside the log.
+- `fit_scale`: scale from several known distances, with the error of each and the spread.
 
 ### Changed
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.

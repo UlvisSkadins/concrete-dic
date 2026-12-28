@@ -12,7 +12,7 @@ synthetic  speckle images with known deformation, for testing and validation
 """
 
 from .io.images import ImageSequence, load_sequence
-from .calib.scale import Scale
+from .calib.scale import Scale, ScaleFit, fit_scale
 from .engine.base import DisplacementField, PointTracks
 from .engine.builtin import SubsetEngine
 from .post.strain import StrainField, compute_strain, crack_classes, crack_map
@@ -21,15 +21,16 @@ from .post.autogauge import (AutoGauge, GaugeStation, auto_gauges, choose_gauge,
 from .post.cracks import CrackPath, trace_crack
 from .post.gauges import Gauge, gauge_series, gauges_to_frame
 from .sync.external import load_external, merge_on_time
+from .sync.offset import TimeOffset, fit_time_offset
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "ImageSequence", "load_sequence", "Scale",
+    "ImageSequence", "load_sequence", "Scale", "ScaleFit", "fit_scale",
     "DisplacementField", "PointTracks", "SubsetEngine",
     "StrainField", "compute_strain", "crack_classes", "crack_map",
     "CrackPath", "trace_crack",
     "AutoGauge", "GaugeStation", "auto_gauges", "choose_gauge", "gauge_candidates",
     "Gauge", "gauge_series", "gauges_to_frame",
-    "load_external", "merge_on_time",
+    "load_external", "merge_on_time", "TimeOffset", "fit_time_offset",
 ]

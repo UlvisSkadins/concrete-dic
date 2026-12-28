@@ -15,7 +15,7 @@ Stages are in order of priority. An item is done when it has a test and the docu
 - [x] Template script for real tests, point picking by clicking
 - [x] First real beam analysed (`examples/pc400_2_analysis.py`)
 
-## Stage 2a – reliable results on real tests (v0.2)
+## Stage 2a – reliable results on real tests (done, v0.2.0)
 
 The first real beam worked only with extra one-off code. This stage moves that code into the package and fixes the faults it exposed.
 

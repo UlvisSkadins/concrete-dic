@@ -25,7 +25,7 @@ from .post.gauges import Gauge, gauge_series, gauges_to_frame
 from .sync.external import load_external, merge_on_time
 from .sync.offset import TimeOffset, fit_time_offset
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "ImageSequence", "load_sequence", "Scale", "ScaleFit", "fit_scale",

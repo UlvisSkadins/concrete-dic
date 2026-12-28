@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 – 2026-12-28
 
 ### Fixed
 - `crack_map` no longer shows a wide crack as a hole: failed subsets count as cracked, with and

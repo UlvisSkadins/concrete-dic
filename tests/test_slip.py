@@ -73,3 +73,29 @@ def test_point_that_does_not_match():
     t, c, st = ideal(lambda o: (3.0, 0.0), quality=lambda o: 0.5 if o < 45 else 1.0)
     assert check_gauge(t, c, st, 40, 30).b.status == "bad_point"
     assert check_gauge(t, c, st, 40, 70).ok
+
+
+def test_slip_uses_the_whole_rigid_part():
+    """Small early movements near the crack must not leave only the far end for the slip.
+
+    In image 1 the first 100 px of side b lag by 0.25 px, so the part that is constant in
+    *all* images is 100–150 px away. In image 2, with the crack open, the whole side is one body.
+    """
+    t, c, st = ideal(lambda o: (6.0, 2.0 - 0.01 * o))
+    b = np.array([":b" in n for n in t.names])
+    o = np.where(b, t.xy[0, :, 0] - 500, 0)
+    first = t.xy[0].copy()
+    first[b, 0] += np.where(o[b] < 100, 0.25, 0.5)
+    t = PointTracks(t.names, np.stack([t.xy[0], first, t.xy[1]]), np.ones((3, len(t.names))))
+    g = choose_gauge(t, c, st)
+    assert g.ok and g.b.plateau_px[0] >= 100
+    assert g.b.rigid_px[0] < 20
+    assert g.series(t)["slip_mm"].iloc[2] == pytest.approx(2.0)
+
+
+def test_no_slip_from_a_short_part_far_away():
+    """Extrapolated by more than twice its length, a line says little about the crack."""
+    t, c, st = ideal(lambda o: (6.0, 1.0), quality=lambda o: 1.0 if o > 112 else 0.3)
+    g = choose_gauge(t, c, st)
+    assert g.ok and g.b.rigid_px[0] > 2 * (g.b.rigid_px[1] - g.b.rigid_px[0])
+    assert np.isnan(g.series(t)["slip_mm"].iloc[1])

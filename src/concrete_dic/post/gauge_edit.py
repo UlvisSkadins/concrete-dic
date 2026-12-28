@@ -102,10 +102,10 @@ class GaugeRecord:
 
 def _points_dict(station, a_px, b_px, to_full):
     pts = dict(zip("ab", gauge_points(station, a_px, b_px))) | {"crack": (station.x, station.y)}
-    return {n: ([round(float(v), 3) for v in to_full(np.asarray(p, float))]
+    return {n: ([round(float(v), 9) for v in to_full(np.asarray(p, float))]
                 if np.isfinite(p).all() else None) for n, p in pts.items()} | {
                     "direction_deg": round(direction_deg(station), 2),
-                    "normal": [round(station.nx, 7), round(station.ny, 7)]}
+                    "normal": [round(station.nx, 12), round(station.ny, 12)]}
 
 
 def _from_points(name, d, to_crop):

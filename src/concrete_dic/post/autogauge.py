@@ -122,8 +122,8 @@ class GaugeSide:
              "bad_point"     the point itself does not match well enough
     levels : earlier constant parts at the check image, as (from_px, to_px, opening_px):
              what a gauge ending there would have shown
-    rigid_px : constant part that holds the point, where this side moves as one body;
-             NaN if it is shorter than a subset
+    rigid_px : constant part at the check image that holds the point, where this side moves
+             as one body; NaN if it is shorter than a subset
     missed_px : opening between the point and the end of the row, for "short"
     """
 
@@ -250,7 +250,8 @@ class AutoGauge:
 
         ``opening_mm`` is the width of the crack and ``slip_mm`` its slip, both in the
         direction of the gauge. ``slip_mm`` is NaN where a side has no constant part of at
-        least one subset to extrapolate from.
+        least one subset to extrapolate from, or has to be extrapolated by more than twice
+        the length of that part.
         """
         df = gauge_series(tracks, self.gauge(allow_unconfirmed), scale)
         df["slip_mm"] = self.slip_px(tracks) * (scale or Scale.identity()).mm_per_px
@@ -277,7 +278,8 @@ class AutoGauge:
                 for k in range(len(out)):
                     good = (q[k] >= self.min_quality) & np.isfinite(y[k])
                     # rows may lose points in later images; half of the part must remain
-                    if good.sum() >= 4 and np.ptp(x[good]) >= 0.5 * (hi - lo):
+                    if (good.sum() >= 4 and np.ptp(x[good]) >= 0.5 * (hi - lo)
+                            and np.abs(x[good]).min() <= 2 * np.ptp(x[good])):
                         out[k] = np.polyfit(x[good], y[k, good], 1)[1]
             at_crack.append(out)
         return at_crack[1] - at_crack[0]
@@ -407,18 +409,18 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
             status = "crack_beyond"
         else:
             status = "ok"
-        rigid, missed = (lo, hi), 0.0
+        missed = 0.0
         if at is not None:
             pick = at
             if at < first:
                 status = "short"
                 missed = float(abs(p[kc, at] - far[side][kc]))
-                rigid = next(((float(offs[i]), float(offs[j])) for i, j in parts if i <= at <= j),
-                             (np.nan, np.nan))
             if not good[at]:
                 status = "bad_point"
-        if not rigid[1] - rigid[0] >= need:
-            rigid = (np.nan, np.nan)
+        # at the largest opening, not over all images: small early movements near the crack
+        # would leave only its far end, too short to extrapolate the slip from
+        rigid = next(((float(offs[i]), float(offs[j])) for i, j in parts if i <= pick <= j),
+                     (np.nan, np.nan))
         return GaugeSide(status, candidates.point_name(station.name, side, int(pick)),
                          float(offs[pick]), (lo, hi), levels, rigid, missed)
 

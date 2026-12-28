@@ -8,6 +8,7 @@ Open-source 2D Digital Image Correlation (DIC) for testing concrete structures �
 - **Virtual gauges** between two points – change of length, strain, **crack width** (opening) and slip
 - **Automatic crack gauges** – trace a crack on the strain map, and lengthen a gauge until every branch
   of the crack is inside; reports when that cannot be shown
+- **Manual adjustment** of such a gauge in a small window, with the same checks after every change
 - **Rotation** of the line between two points
 - **Scale** from one or several known distances, and the **clock offset** to the testing machine from an LVDT
 - **Diagrams** – any result vs time, image number or testing-machine data (load, stroke …),
@@ -61,6 +62,30 @@ g.curve.plot("length_px", "opening_px")       # always look at this: it must end
 w = g.series(tracks, scale)["opening_mm"]     # refuses if the gauge may miss a branch
 ```
 
+When a gauge is not confirmed, `g.message` says why. Look at it, and move it if you know better:
+
+```python
+from pathlib import Path
+
+from concrete_dic import GaugeEditor, load_gauges, place_gauges, save_gauges
+from concrete_dic.gauge_window import adjust_gauge
+
+saved = load_gauges("gauges.json", seq.names[0]) if Path("gauges.json").exists() else {}
+placed = place_gauges(eng, seq, stations, 250, path, saved, strain=strain, crack_quality=None)
+editor = GaugeEditor(eng, seq, path, placed, "C1", strain=strain, crack_quality=None)
+record = adjust_gauge(editor, scale)          # None if the window was closed without accepting
+if record:
+    save_gauges(placed.records | {"C1": record}, "gauges.json", seq.names[0])
+```
+
+- Drag point a or b. They slide perpendicular to the traced crack, unless you unlock the direction.
+  The white square moves the whole gauge along the crack.
+- The status always comes from the checks. You can accept a gauge that is not confirmed, with a reason, and
+  it stays "not confirmed". The same holds for every gauge with a direction set by hand.
+- Later runs give `saved` to `place_gauges`: no window opens, the points are used again and checked again.
+  To return to automatic placement, delete the gauge from the file.
+- For cropped images pass `seq.to_full` to `save_gauges` and `seq.to_crop` to `load_gauges`.
+
 `crack_quality` is the match quality below which a point counts as cracked (default 0.95). Real images may
 match with less than that on sound concrete; `None` uses the strain only.
 
@@ -78,11 +103,13 @@ src/concrete_dic/
   calib/      pixel → mm scale
   engine/     base.py (interface + result types), builtin.py (IC-GN subset DIC), adapters.py (Pyvale / SUN-DIC – stage 2)
   post/       strain.py (strain, principal strains, crack map), gauges.py (length, crack width, rotation),
-              cracks.py (crack tracing), autogauge.py (gauges that contain every branch)
+              cracks.py (crack tracing), autogauge.py (gauges that contain every branch),
+              gauge_edit.py (adjusting them by hand, saving them)
   sync/       external data (CSV/Excel) interpolated onto image times, clock offset from a sensor
   plots/      strain/crack maps, diagrams
   synthetic/  speckle images with known crack opening / rotation – tests and validation
   pick.py     click points and ROI on the reference image
+  gauge_window.py  window for adjusting a crack gauge
 examples/     demo_synthetic.py, run_test_template.py, pc400_2_analysis.py (first real beam)
 tests/        pytest
 docs/         test-setup checklist, roadmap
@@ -93,7 +120,10 @@ docs/         test-setup checklist, roadmap
 - Image coordinates: x to the right, **y downwards**, pixels. Displacements are from image 0.
 - Rotation: positive = counter-clockwise as seen on screen.
 - Crack width: gauge points **on either side of the crack, outside the subset reach** (≥ subset/2 from the crack),
-  gauge roughly perpendicular to the crack. `opening_mm` = width, `sliding_mm` = slip.
+  gauge perpendicular to the traced crack. `opening_mm` = width.
+- Slip along the crack is `slip_mm` of `AutoGauge.series`. `sliding_mm` is the movement between the two gauge points:
+  it also contains the rotation of the sides times the gauge length. The slip is extrapolated to the crack, so
+  it is noisier than the width. Its scatter before cracking shows how much.
 - A crack gauge must span **every branch** of the crack. Points that match perfectly do not prove it:
   the opening must stay constant when the gauge is made longer.
 - The sides of an inclined crack also slide, so its opening depends on the direction of the gauge.

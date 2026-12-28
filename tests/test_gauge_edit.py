@@ -188,9 +188,9 @@ def test_file_gives_the_same_gauge_again_without_an_editor(w, tmp_path):
     saved = load_gauges(file, "img0.JPG", lambda p: p - [1000, 500])
     again = w.place(saved)
     g = again.gauges["C"]
-    # points are saved to 0.001 px
+    # nothing is lost in the file, so results kept for these points can be found again
     for side in "ab":
-        assert getattr(g, side).offset_px == pytest.approx(getattr(ed.gauge, side).offset_px, abs=0.002)
+        assert getattr(g, side).offset_px == pytest.approx(getattr(ed.gauge, side).offset_px, abs=1e-6)
     assert g.status == "not confirmed" and g.manual
     assert again.records["C"].accepted and again.records["C"].reason == "īss mērījums"
     np.testing.assert_allclose(g.series(again.tracks, allow_unconfirmed=True)["opening_mm"],

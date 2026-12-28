@@ -19,10 +19,18 @@
 - `fit_time_offset`: clock offset between images and log from a displacement both have measured, with gain,
   residual, the range of offsets that fit, and a mark for images outside the log.
 - `fit_scale`: scale from several known distances, with the error of each and the spread.
+- `GaugeEditor` and `gauge_window.adjust_gauge`: adjust a crack gauge by hand, with the checks of the automatic
+  gauge after every change. A gauge that is not confirmed can be accepted with a reason, but not set to confirmed.
+- `save_gauges`, `load_gauges` and `place_gauges`: keep the gauges in a file and use them again without a window.
+  Their status is checked again, with a warning if it has changed.
+- `check_gauge`: check a gauge whose points are given.
+- `slip_mm`: slip along the crack, at the crack, without the rotation of its sides.
 
 ### Changed
+- An automatic gauge that is not confirmed recommends an adjustment by hand, and says what to look for.
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.
-- `examples/pc400_2_analysis.py` uses the new functions and writes to `results_v2/`.
+- `examples/pc400_2_analysis.py` uses the new functions, gives every width perpendicular to the traced crack, keeps
+  slow results in a cache, and writes to `results_v3/`. `--adjust` opens the window for the gauges named.
 
 ## 0.1.0 – 2026-12-15
 - Stage 1 scaffold: image I/O with EXIF times, scale, built-in IC-GN subset DIC engine,

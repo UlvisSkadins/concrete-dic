@@ -14,6 +14,8 @@
 - `load_sequence(..., crop=(x0, y0, x1, y1))`, with `to_crop` and `to_full` to convert coordinates.
 - `branched_crack_sequence`: synthetic images of a crack that splits into two branches.
 - `trace_crack`: centre line and direction of a crack from the strain map, starting from a rough line.
+- `auto_gauges`: crack gauges that lengthen until every branch is inside, with the opening-against-length
+  curve as evidence. They report when this cannot be shown, for example near an edge.
 
 ### Changed
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.

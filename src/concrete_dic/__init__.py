@@ -16,6 +16,7 @@ from .calib.scale import Scale
 from .engine.base import DisplacementField, PointTracks
 from .engine.builtin import SubsetEngine
 from .post.strain import StrainField, compute_strain, crack_classes, crack_map
+from .post.cracks import CrackPath, trace_crack
 from .post.gauges import Gauge, gauge_series, gauges_to_frame
 from .sync.external import load_external, merge_on_time
 
@@ -25,6 +26,7 @@ __all__ = [
     "ImageSequence", "load_sequence", "Scale",
     "DisplacementField", "PointTracks", "SubsetEngine",
     "StrainField", "compute_strain", "crack_classes", "crack_map",
+    "CrackPath", "trace_crack",
     "Gauge", "gauge_series", "gauges_to_frame",
     "load_external", "merge_on_time",
 ]

@@ -26,7 +26,8 @@ import numpy as np
 from scipy import ndimage
 from skimage.registration import phase_cross_correlation
 
-from .base import DisplacementField, Engine, PointTracks
+from .base import (STATUS_FAILED, STATUS_NOT_REQUESTED, STATUS_OK, STATUS_OUTSIDE,
+                   DisplacementField, Engine, PointTracks)
 
 
 def _affine(p: np.ndarray) -> np.ndarray:
@@ -146,11 +147,33 @@ class SubsetEngine(Engine):
         zncc = float((ref.f0 @ g0) / (ref.df * dg)) if dg > 0 else 0.0
         return p, zncc
 
+    def _why_lost(self, shape, pts, P, k, lost) -> np.ndarray:
+        """Status of the points ``lost`` in image ``k``: moved out of the image, or match failed.
+
+        The position a point should have now is its last one plus the movement of the
+        nearest points that are still tracked.
+        """
+        out = np.full(len(lost), STATUS_FAILED, dtype=np.uint8)
+        ok = np.flatnonzero(np.isfinite(P[k, :, 0]) & np.isfinite(P[k - 1, :, 0]))
+        lo, hi_x, hi_y = 1 + self.half, shape[1] - 2 - self.half, shape[0] - 2 - self.half
+        for n, i in enumerate(lost):
+            x, y = pts[i] + P[k - 1, i, [0, 3]]
+            if ok.size:
+                near = ok[np.argsort(((pts[ok] - pts[i]) ** 2).sum(axis=1))[:8]]
+                dx, dy = np.median(P[k, near] - P[k - 1, near], axis=0)[[0, 3]]
+                x, y, reach = x + dx, y + dy, 0.0
+            else:                       # nothing to compare with: was it about to leave?
+                reach = self.half
+            if x - reach < lo or y - reach < lo or x + reach > hi_x or y + reach > hi_y:
+                out[n] = STATUS_OUTSIDE
+        return out
+
     def _run(self, images, pts: np.ndarray):
-        """Track an (n, 2) array of reference positions; returns positions, quality, shape params."""
+        """Track an (n, 2) array of reference positions; returns positions, quality, status."""
         n_img, n_pts = len(images), len(pts)
         P = np.full((n_img, n_pts, 6), np.nan)
         qual = np.zeros((n_img, n_pts))
+        status = np.full((n_img, n_pts), STATUS_OK, dtype=np.uint8)
         ref_coeffs = self._prepare(images[0])
         refs = [_RefSubset(ref_coeffs, x, y, self._dx, self._dy) for x, y in pts]
         P[0] = 0.0
@@ -168,10 +191,13 @@ class SubsetEngine(Engine):
                     p = np.full(6, np.nan)
                 P[k, i] = p
                 qual[k, i] = q
+            status[k] = status[k - 1]                      # a lost point stays lost
+            lost = np.flatnonzero((status[k] == STATUS_OK) & ~np.isfinite(P[k, :, 0]))
+            status[k, lost] = self._why_lost(img.shape, pts, P, k, lost)
             if self.verbose:
                 print(f"image {k}/{n_img - 1}: median quality {np.nanmedian(qual[k]):.3f}")
         xy = pts[None, :, :] + P[:, :, [0, 3]]
-        return xy, qual, P
+        return xy, qual, status
 
     # ---------------------------------------------------------------- API
     def track_points(self, images, points: dict[str, tuple[float, float]]) -> PointTracks:
@@ -194,7 +220,7 @@ class SubsetEngine(Engine):
         if mask is not None:
             keep = mask[gy.astype(int), gx.astype(int)].astype(bool)
         pts = np.column_stack([gx[keep], gy[keep]])
-        xy, qual, _ = self._run(images, pts)
+        xy, qual, stat = self._run(images, pts)
 
         n = len(images)
         u = np.full((n,) + gx.shape, np.nan)
@@ -203,4 +229,6 @@ class SubsetEngine(Engine):
         u[:, keep] = xy[:, :, 0] - pts[None, :, 0]
         v[:, keep] = xy[:, :, 1] - pts[None, :, 1]
         q[:, keep] = qual
-        return DisplacementField(xs, ys, u, v, q)
+        status = np.full(u.shape, STATUS_NOT_REQUESTED, dtype=np.uint8)
+        status[:, keep] = stat
+        return DisplacementField(xs, ys, u, v, q, status)

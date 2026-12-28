@@ -14,6 +14,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# Status of one grid point in one image. "No displacement" has several reasons, and
+# only one of them (the match failed) points to a crack.
+STATUS_OK = 0             # matched; the quality says how well
+STATUS_FAILED = 1         # on the specimen, but no acceptable match (typically a wide crack)
+STATUS_OUTSIDE = 2        # the subset has moved out of the image
+STATUS_NOT_REQUESTED = 3  # outside the region of interest, never correlated
+
 
 @dataclass
 class DisplacementField:
@@ -22,6 +29,9 @@ class DisplacementField:
     x, y     : 1D arrays of grid coordinates [px]  (len nx, ny)
     u, v     : arrays (n_images, ny, nx) of displacement [px]; NaN where correlation failed
     quality  : arrays (n_images, ny, nx), 0 (bad) … 1 (perfect) correlation coefficient
+    status   : arrays (n_images, ny, nx) of STATUS_* codes. An engine that cannot tell
+               may leave it out; a NaN is then "not requested" if the point has no
+               value in image 0 either, and "failed" otherwise.
     """
 
     x: np.ndarray
@@ -29,6 +39,14 @@ class DisplacementField:
     u: np.ndarray
     v: np.ndarray
     quality: np.ndarray
+    status: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.status is None:
+            missing = ~(np.isfinite(self.u) & np.isfinite(self.v))
+            status = np.where(missing, STATUS_FAILED, STATUS_OK).astype(np.uint8)
+            status[:, missing[0]] = STATUS_NOT_REQUESTED
+            self.status = status
 
     @property
     def n_images(self) -> int:
@@ -39,12 +57,17 @@ class DisplacementField:
         return float(self.x[1] - self.x[0]) if len(self.x) > 1 else 1.0
 
     def masked(self, min_quality: float = 0.6) -> "DisplacementField":
-        """Copy with low-quality points set to NaN (e.g. subsets cut by a wide crack)."""
+        """Copy with low-quality points set to NaN (e.g. subsets cut by a wide crack).
+
+        They get the status "failed", so that the crack map still counts them.
+        """
         bad = self.quality < min_quality
+        status = self.status.copy()
+        status[bad & (status == STATUS_OK)] = STATUS_FAILED
         u, v = self.u.copy(), self.v.copy()
         u[bad] = np.nan
         v[bad] = np.nan
-        return DisplacementField(self.x, self.y, u, v, self.quality)
+        return DisplacementField(self.x, self.y, u, v, self.quality, status)
 
 
 @dataclass

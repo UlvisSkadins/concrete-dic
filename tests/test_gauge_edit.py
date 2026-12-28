@@ -58,7 +58,7 @@ def test_point_on_the_wedge_is_not_confirmed_and_moving_it_past_branch_2_is(w):
     # which changes nothing on a rigid block
     assert ed.values_px()["opening"] == pytest.approx(0.4 * 6, abs=0.02)
     assert ed.gauge.b.missed_px == pytest.approx(0.6 * 6, abs=0.02)
-    assert "3.60 px more further out" in ed.gauge.message
+    assert "another 3.60 px" in ed.gauge.message
     ed.move_point("b", *w.at(180, SEP / 2 + 40))
     assert ed.gauge.ok, ed.gauge.message
     assert ed.values_px()["opening"] == pytest.approx(6, abs=0.02)

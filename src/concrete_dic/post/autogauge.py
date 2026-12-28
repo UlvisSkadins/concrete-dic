@@ -140,9 +140,9 @@ _REASON = {
     "edge": "the specimen ends before a constant opening can be shown",
     "no_plateau": "the opening still changes with gauge length",
     "no_match": "too few points match",
-    "lost_beyond": "points beyond {hi:.0f} px do not match, there may be another branch",
+    "lost_beyond": "points beyond {hi:.0f} {u} do not match, there may be another branch",
     "crack_beyond": "there is a crack just beyond the search",
-    "short": "the opening changes by {missed:.2f} px more further out than this point",
+    "short": "further out than this point the opening changes by another {missed:.2f} {u}",
     "bad_point": "this point does not match well enough",
 }
 _ADVICE = {
@@ -185,7 +185,7 @@ class AutoGauge:
     @property
     def reasons(self) -> list[str]:
         """Why the gauge is not confirmed; empty if it is."""
-        out = [f"side {n}: " + _REASON[s.status].format(hi=s.plateau_px[1], missed=s.missed_px)
+        out = [f"side {n}: " + _REASON[s.status].format(hi=s.plateau_px[1], missed=s.missed_px, u="px")
                for n, s in (("a", self.a), ("b", self.b)) if s.status != "ok"]
         if self.direction_by_hand:
             out.append(f"the direction was set by hand, {self.deviation_deg:.1f}° from the "
@@ -198,17 +198,23 @@ class AutoGauge:
 
     @property
     def message(self) -> str:
+        return self.describe()
+
+    def describe(self, scale: Scale | None = None) -> str:
+        """Result of the checks in words, in mm if a scale is given."""
+        mm, u = (scale or Scale.identity()).mm_per_px, "px" if scale is None else "mm"
         out = [f"{self.name}: " + ("ok" if self.ok else "not confirmed")
                + (" (set by hand)" if self.manual else "")]
         for label, side in (("a", self.a), ("b", self.b)):
             if side.status == "ok":
-                out.append(f"  side {label}: constant from {side.plateau_px[0]:.0f} px to the end "
-                           f"of the search at {side.plateau_px[1]:.0f} px")
+                out.append(f"  side {label}: constant from {side.plateau_px[0] * mm:.0f} {u} to the end "
+                           f"of the search at {side.plateau_px[1] * mm:.0f} {u}")
             else:
                 out.append(f"  side {label}: NOT CONFIRMED: " + _REASON[side.status].format(
-                    hi=side.plateau_px[1], missed=side.missed_px))
+                    hi=side.plateau_px[1] * mm, missed=side.missed_px * mm, u=u))
             for lo, hi, w in side.levels:
-                out.append(f"    a point {lo:.0f}–{hi:.0f} px away would give only {w:.2f} px opening")
+                out.append(f"    a point {lo * mm:.0f}–{hi * mm:.0f} {u} away would give only "
+                           f"{w * mm:.2f} {u} opening")
         if self.direction_by_hand:
             out.append(f"  NOT CONFIRMED: {self.reasons[-1]}")
         if not self.ok and not self.manual:

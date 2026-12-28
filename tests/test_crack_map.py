@@ -46,6 +46,14 @@ def test_points_that_left_the_image_are_not_cracks():
     assert not crack_map(compute_strain(f.masked(0.5)), -1).any()
 
 
+def test_edge_row_of_a_rotating_block_is_not_a_crack():
+    """The right block turns upwards, so its top row of subsets slowly leaves the image."""
+    images, _ = beam_with_crack_sequence((0, 0.5, 1, 2, 3), crack_x=CRACK_X)
+    f = SubsetEngine(subset=31, step=20).field(images, roi=(460, 0, 800, 60)).masked(0.5)
+    assert np.isnan(f.u[-1, 0]).any()                          # some did leave
+    assert not crack_map(compute_strain(f), -1, threshold=5e-3).any()
+
+
 def test_points_outside_the_mask_are_not_cracks():
     images = rigid_motion_sequence(angles_deg=(0, 0), shifts_px=((0, 0), (1.3, 0.4)))
     mask = np.ones(images[0].shape, bool)

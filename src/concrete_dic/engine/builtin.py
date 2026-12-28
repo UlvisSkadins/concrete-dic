@@ -93,18 +93,20 @@ class SubsetEngine(Engine):
         return ndimage.spline_filter(image, order=3, output=np.float32)
 
     def _inside(self, shape, x, y) -> bool:
-        m = self.half + 2
+        """Rough check of the centre during the iterations; ``_subset_inside`` decides at the end."""
+        m = self.half
         return m <= x < shape[1] - m and m <= y < shape[0] - m
 
-    def _subset_inside(self, shape, ref: _RefSubset, p) -> bool:
-        """All four corners of the deformed subset lie inside the image."""
+    def _subset_inside(self, shape, ref: _RefSubset, p, margin: float = 0.0) -> bool:
+        """All four corners of the deformed subset lie inside the image, ``margin`` px from the limit."""
         M = _affine(p)
         h = self.half
         c = np.array([[-h, -h, 1], [h, -h, 1], [-h, h, 1], [h, h, 1]], float)
         xy = c @ M.T
         xs, ys = ref.x0 + xy[:, 0], ref.y0 + xy[:, 1]
-        return bool(xs.min() >= 1 and ys.min() >= 1
-                    and xs.max() <= shape[1] - 2 and ys.max() <= shape[0] - 2)
+        lo, hi = 1 + margin, 2 + margin
+        return bool(xs.min() >= lo and ys.min() >= lo
+                    and xs.max() <= shape[1] - hi and ys.max() <= shape[0] - hi)
 
     def _warped(self, coeffs, ref: _RefSubset, p):
         M = _affine(p)
@@ -148,24 +150,21 @@ class SubsetEngine(Engine):
         zncc = float((ref.f0 @ g0) / (ref.df * dg)) if dg > 0 else 0.0
         return p, zncc
 
-    def _why_lost(self, shape, pts, P, k, lost) -> np.ndarray:
+    def _why_lost(self, shape, refs, pts, P, k, lost) -> np.ndarray:
         """Status of the points ``lost`` in image ``k``: moved out of the image, or match failed.
 
-        The position a point should have now is its last one plus the movement of the
-        nearest points that are still tracked.
+        Where the subset should be now is its last position plus the movement of the nearest
+        points that are still tracked. Grid points start at least 1 px inside the limit, so a
+        margin of 0.25 px covers the error of this estimate without catching points at rest.
         """
         out = np.full(len(lost), STATUS_FAILED, dtype=np.uint8)
         ok = np.flatnonzero(np.isfinite(P[k, :, 0]) & np.isfinite(P[k - 1, :, 0]))
-        lo, hi_x, hi_y = 1 + self.half, shape[1] - 2 - self.half, shape[0] - 2 - self.half
         for n, i in enumerate(lost):
-            x, y = pts[i] + P[k - 1, i, [0, 3]]
+            p, margin = P[k - 1, i], float(self.half)      # nothing near: was it about to leave?
             if ok.size:
                 near = ok[np.argsort(((pts[ok] - pts[i]) ** 2).sum(axis=1))[:8]]
-                dx, dy = np.median(P[k, near] - P[k - 1, near], axis=0)[[0, 3]]
-                x, y, reach = x + dx, y + dy, 0.0
-            else:                       # nothing to compare with: was it about to leave?
-                reach = self.half
-            if x - reach < lo or y - reach < lo or x + reach > hi_x or y + reach > hi_y:
+                p, margin = p + np.median(P[k, near] - P[k - 1, near], axis=0), 0.25
+            if not self._subset_inside(shape, refs[i], p, margin):
                 out[n] = STATUS_OUTSIDE
         return out
 
@@ -194,7 +193,7 @@ class SubsetEngine(Engine):
                 qual[k, i] = q
             status[k] = status[k - 1]                      # a lost point stays lost
             lost = np.flatnonzero((status[k] == STATUS_OK) & ~np.isfinite(P[k, :, 0]))
-            status[k, lost] = self._why_lost(img.shape, pts, P, k, lost)
+            status[k, lost] = self._why_lost(img.shape, refs, pts, P, k, lost)
             if self.verbose:
                 print(f"image {k}/{n_img - 1}: median quality {np.nanmedian(qual[k]):.3f}")
         xy = pts[None, :, :] + P[:, :, [0, 3]]

@@ -22,6 +22,7 @@
 
 ### Changed
 - Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.
+- `examples/pc400_2_analysis.py` uses the new functions and writes to `results_v2/`.
 
 ## 0.1.0 – 2026-12-15
 - Stage 1 scaffold: image I/O with EXIF times, scale, built-in IC-GN subset DIC engine,

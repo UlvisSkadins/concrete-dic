@@ -21,21 +21,21 @@ The first real beam worked only with extra one-off code. This stage moves that c
 
 ### Bugs
 
-- [ ] **`crack_map` misses the widest cracks.** After `field.masked(...)`, failed subsets become NaN and are counted as uncracked, so a wide crack appears as a hole in the map. The template script and the demo both use this combination. Failed subsets inside the specimen should count as cracked, or as a separate "failed" class. Points outside the region of interest, or that left the image, should not.
-- [ ] **`ImageSequence` keeps every image in memory as float64.** One 24 MP image takes 192 MB, so a real test runs out of memory. Load lazily, support a crop, use float32 and limit the cache.
-- [ ] **The `sundic` extra cannot be installed.** The package is called `SUN-DIC` on PyPI. It needs Python 3.12 or later, and Pyvale needs 3.11 or later, while this package allows 3.10.
+- [x] **`crack_map` misses the widest cracks.** After `field.masked(...)`, failed subsets become NaN and are counted as uncracked, so a wide crack appears as a hole in the map. The template script and the demo both use this combination. Failed subsets inside the specimen should count as cracked, or as a separate "failed" class. Points outside the region of interest, or that left the image, should not.
+- [x] **`ImageSequence` keeps every image in memory as float64.** One 24 MP image takes 192 MB, so a real test runs out of memory. Load lazily, support a crop, use float32 and limit the cache.
+- [x] **The `sundic` extra cannot be installed.** The package is called `SUN-DIC` on PyPI. It needs Python 3.12 or later, and Pyvale needs 3.11 or later, while this package allows 3.10.
 
 ### Features
 
-- [ ] **Crack tracing:** centre line of a crack from the strain map, starting from a rough line given by the user.
-- [ ] **Automatic gauge length:** place points on either side of a crack and lengthen the gauge until
+- [x] **Crack tracing:** centre line of a crack from the strain map, starting from a rough line given by the user.
+- [x] **Automatic gauge length:** place points on either side of a crack and lengthen the gauge until
   1. both points stay well matched (ZNCC of at least 0.9) over the required images, and
   2. the opening no longer changes when the gauge gets longer, which shows that every branch is inside.
 
   Condition 1 alone is not enough. On the first beam it accepted gauges that missed an open branch. Return the opening-against-length curve so that the user can check it, and report clearly when no plateau is found, for example near an edge.
-- [ ] **Time offset from a reference sensor:** fit `offset_s` by matching a DIC displacement to an LVDT. Return the offset, the gain and the residual, and mark images outside the log.
-- [ ] **Scale from several known distances:** least-squares fit that reports the spread.
-- [ ] Reduce `examples/pc400_2_analysis.py` to calls to these functions.
+- [x] **Time offset from a reference sensor:** fit `offset_s` by matching a DIC displacement to an LVDT. Return the offset, the gain and the residual, and mark images outside the log.
+- [x] **Scale from several known distances:** least-squares fit that reports the spread.
+- [x] Reduce `examples/pc400_2_analysis.py` to calls to these functions.
 
 ### Done when
 

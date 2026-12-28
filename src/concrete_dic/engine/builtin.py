@@ -89,7 +89,8 @@ class SubsetEngine(Engine):
     # ---------------------------------------------------------------- helpers
     @staticmethod
     def _prepare(image: np.ndarray) -> np.ndarray:
-        return ndimage.spline_filter(np.asarray(image, dtype=np.float64), order=3)
+        # filtered in double precision, kept as float32: rounding is ~1e-5 grey levels
+        return ndimage.spline_filter(image, order=3, output=np.float32)
 
     def _inside(self, shape, x, y) -> bool:
         m = self.half + 2

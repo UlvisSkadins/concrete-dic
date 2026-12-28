@@ -33,6 +33,12 @@ The first real beam worked only with extra one-off code. This stage moves that c
   2. the opening no longer changes when the gauge gets longer, which shows that every branch is inside.
 
   Condition 1 alone is not enough. On the first beam it accepted gauges that missed an open branch. Return the opening-against-length curve so that the user can check it, and report clearly when no plateau is found, for example near an edge.
+- [ ] **Manual adjustment of crack gauges:** automatic placement runs first. When it cannot confirm a gauge it says why and recommends an adjustment by hand.
+  - Small matplotlib window: photo and strain map with the gauge, beside the opening-against-length curve. Either point can be moved. The direction stays perpendicular to the traced crack unless it is unlocked.
+  - Every change goes through the same checks as the automatic gauge. An unconfirmed gauge can be accepted with a reason, but its status always comes from the checks.
+  - Saved per gauge: automatic or manual, reason, original and adjusted points, direction, status. Later runs reuse the file without a window, and check again.
+  - The logic is separate from the window, for tests and for the napari GUI (stage 6).
+- [ ] **Slip at the crack**, reported apart from the width. The width is the opening perpendicular to the traced crack. The sliding between two gauge points also contains the rotation of the sides times the gauge length, so the slip is extrapolated to the crack.
 - [x] **Time offset from a reference sensor:** fit `offset_s` by matching a DIC displacement to an LVDT. Return the offset, the gain and the residual, and mark images outside the log.
 - [x] **Scale from several known distances:** least-squares fit that reports the spread.
 - [x] Reduce `examples/pc400_2_analysis.py` to calls to these functions.
@@ -40,6 +46,7 @@ The first real beam worked only with extra one-off code. This stage moves that c
 ### Done when
 
 - A synthetic image series with a **branched** crack exists, and automatic gauges recover the total opening on it.
+- A gauge that ends on the wedge of that crack is reported, can be corrected by hand, and cannot be set to confirmed.
 - `crack_map` shows a continuous crack on a synthetic wide crack, with and without `masked()`.
 - A known time offset is recovered from noisy synthetic data.
 - The first beam has been analysed again and its crack widths corrected.

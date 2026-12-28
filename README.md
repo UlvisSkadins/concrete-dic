@@ -83,6 +83,9 @@ save_gauges(placed.records | records, "gauges.json", seq.names[0])
 - **Diagram:** the crack is in the middle, a on the left, b on the right. Each curve is the width that would be
   measured with that point at that distance. It is constant from the dashed line on. Drag a and b along the axis
   into the green parts. In the pale part the width is constant at the largest opening, but not in every image.
+- **What to do** below the diagram lists everything that keeps the gauge from being confirmed, and how to solve it. Not
+  everything can be solved by dragging: for another crack just beyond the search (yellow) you decide whether it
+  belongs to this one.
 - The status always comes from the checks. You can accept a gauge that is not confirmed, with a reason, and
   it stays "not confirmed". The same holds for every gauge with a direction set by hand.
 - Later runs give `saved` to `place_gauges`: no window opens, the points are used again and checked again.

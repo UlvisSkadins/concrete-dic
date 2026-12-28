@@ -43,6 +43,7 @@ from .post.strain import FAILED, crack_classes
 
 COLOR = {"a": "#257de0", "b": "#f47230"}                   # the same for a point and its curve
 INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
+OTHER = "#f2c230"                                          # another crack that is not measured
 GOOD, BAD, BAND, BAND_HERE = "#006c10", "#c02a2b", "#cdebd0", "#eef8ef"
 GRAB = 14                                                  # screen px around a point
 EDGE = [patheffects.withStroke(linewidth=3, foreground="black")]
@@ -183,6 +184,11 @@ class GaugeWindow:
 
     def accept(self) -> None:
         """Accept the active gauge, and the other one of a pair if it has been changed too."""
+        ed = self.editor
+        if ed.name in self.records and not ed.changed and self.reason.text.strip() == ed.record.reason:
+            self.note = f"{ed.name} is already saved, and nothing has changed since"
+            self.draw()
+            return
         todo = [self.editor] + [e for e in self.pair() if e is not self.editor and e.changed]
 
         def go():
@@ -196,7 +202,7 @@ class GaugeWindow:
             if len(self.editors) == 1:
                 plt.close(self.fig)
             else:
-                self.note = "Saved: " + ", ".join(f"{e.name} ({e.gauge.status})" for e in todo)
+                self.note = "Saved: " + " and ".join(e.name for e in todo)
                 self.draw()
 
     def close(self) -> None:
@@ -467,6 +473,12 @@ class GaugeWindow:
                     row = ed.tracks.xy[ed._k if ax is self.ax_photo else 0][i]
                     add(ax.plot(*row[good].T, "o", color="white", mec="black", mew=0.7, ms=3.2))
                     add(ax.plot(*row[~good].T, "x", color="#ff5a5a", ms=3.5, mew=1))
+                    for s, sign in (("a", -1), ("b", 1)):
+                        if np.isfinite(o := getattr(ed.gauge, s).beyond_px):
+                            st = ed.station
+                            at = np.array([st.x, st.y]) + sign * o * np.array([st.nx, st.ny])
+                            at = at + (ed.displacement(s) if ax is self.ax_photo else 0)
+                            add(ax.plot(*at, "D", color=OTHER, mec="black", ms=11))
                 line = np.transpose([h["a"], h["b"]])
                 add(ax.plot(*line, "-", color="yellow" if ed is self.editor else "white",
                             lw=2 if near else 1.5, path_effects=EDGE))
@@ -499,7 +511,8 @@ class GaugeWindow:
         w = {s: mm(g.side_curve(s)[1]) for s in "ab"}
         every = np.concatenate([w["a"], w["b"], [now]])
         top = max(np.nanmax(every) if np.isfinite(every).any() else 0, 1e-6)
-        reach = float(mm(offs[-1])) * 1.04
+        beyond = [mm(v) for v in (g.a.beyond_px, g.b.beyond_px) if np.isfinite(v)]
+        reach = max([float(mm(offs[-1])) * 1.04] + [float(v) * 1.08 for v in beyond])
         up = blended_transform_factory(ax.transData, ax.transAxes)
         other = [e for e in self.pair() if e is not ed]
         for s, sign in (("a", -1), ("b", 1)):
@@ -524,6 +537,11 @@ class GaugeWindow:
                 ax.text(x + sign * 0.012 * reach, 0.5, other[0].name if other else "next branch",
                         transform=up, rotation=90, ha="right" if sign < 0 else "left", va="center",
                         fontsize=9, color=MUTED)
+            if np.isfinite(side.beyond_px):
+                x = sign * float(mm(side.beyond_px))
+                ax.axvline(x, color=OTHER, lw=5, zorder=1)
+                ax.text(x - sign * 0.015 * reach, 0.5, "another crack", transform=up, rotation=90,
+                        ha="left" if sign < 0 else "right", va="center", fontsize=9, color=INK)
             ax.plot(sign * mm(offs), w[s], ".-", color=color, lw=2, ms=5, zorder=3)
             x = sign * float(mm(side.offset_px))
             if np.isfinite(now):
@@ -543,8 +561,9 @@ class GaugeWindow:
         ax.grid(axis="y", color=GRID, lw=0.8)
         ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
-        ax.set_title(f"{ed.name}:  w = {now:.2f} {u}" + ("   – drag a and b into the green parts"
-                     if ed is self.editor and len(self.pair()) == 1 else ""), fontsize=11,
+        move = [s for s in "ab" if getattr(g, s).status in ("short", "bad_point")]
+        ax.set_title(f"{ed.name}:  w = {now:.2f} {u}" + ("   – drag " + " and ".join(
+                     s + self._prime(ed) for s in move) + " into the green part" if move else ""), fontsize=11,
                      weight="bold" if ed is self.editor else "normal", loc="left")
 
     def _draw_profiles(self) -> None:
@@ -581,12 +600,83 @@ class GaugeWindow:
                 f"Total: {first.whole.status}. Moving an inner point between the cracks changes w by up "
                 f"to {spread} {u}")
 
+    def instructions(self) -> list[str]:
+        """What is wrong with the active gauge and what to do about it, in plain words."""
+        ed, g, u = self.editor, self.editor.gauge, self.unit
+        mm = lambda v: f"{self.scale.to_mm(v):.0f} {u}"    # noqa: E731
+        move, decide = [], []
+        for s in "ab":
+            side, p = getattr(g, s), s + self._prime(ed)
+            lo, hi = side.plateau_px
+            if side.status == "short":
+                move.append(f"Drag {p} further from the crack, into the green part ({mm(lo)} to {mm(hi)}). Where it "
+                            f"is now, the width differs by up to {self.scale.to_mm(side.missed_px):.2f} {u}.")
+            elif side.status == "bad_point":
+                move.append(f"Drag {p} to another place in the green part: the image does not match well at this point.")
+            row = side.row_status
+            if row == "crack_beyond":
+                decide.append(f"There is another crack about {mm(side.beyond_px)} away on side {p} (yellow in the pictures "
+                              "and the diagram). This gauge does not measure it, and dragging does not change that. "
+                              "Is it a separate crack? Then the gauge is good: say so under Reason and press Accept. "
+                              "Is it a branch of this crack? Then the width is only a part of the total, "
+                              "and the other branch needs a gauge too.")
+            elif row == "lost_beyond":
+                decide.append(f"Beyond {mm(hi)} on side {p} the image does not match (red crosses). Look there on the photo. "
+                              "No crack? Say so under Reason and press Accept. A crack? Then the width may be "
+                              "only a part of the total.")
+            elif row == "edge":
+                decide.append(f"Side {p} is too short: the surface ends before a constant width can be shown. Move the gauge "
+                              "along the crack with the white square, or give a Reason and press Accept.")
+            elif row in ("no_plateau", "no_match"):
+                why = "the width keeps changing" if row == "no_plateau" else "too few points match"
+                decide.append(f"No constant width on side {p}: {why}. Move the gauge along the crack with the "
+                              "white square, or give a Reason and press Accept.")
+            elif row == "narrow":
+                decide.append(f"The other branch is too close on side {p} to show a constant width. Move the gauge with the "
+                              "white square to where the branches are further apart, or give a Reason and press Accept.")
+        if g.direction_by_hand:
+            decide.append("The direction was set by hand, and that is never confirmed. Press Lock direction to return to the "
+                          "traced direction, or give a Reason and press Accept.")
+        return move + decide
+
     def _draw_text(self) -> None:
         ed, g, mm, u = self.editor, self.editor.gauge, self.scale.to_mm, self.unit
+        settled = not ed.changed and (g.ok or ed.record.accepted)
+        todo = self.instructions()
+        if g.ok:
+            head, color = f"✓ {g.status}", GOOD
+        elif settled:
+            head, color = "✓ accepted by you, but not confirmed by the checks", INK
+        else:
+            head, color = "⚠ not confirmed", BAD
+        if ed.changed:
+            head += "   (not saved yet)"
+        elif ed.name in self.records:
+            head += "   (saved)"
+        self.text[0].set_text(f"{ed.name}: {head}")
+        self.text[0].set_color(color)
+
+        lines = textwrap.wrap("▶ " + self.note, 105) if self.note else []
+        if settled:
+            lines.append("Nothing more to do for this gauge.")
+            title = "The checks do not confirm it because of this:"
+            todo = [f"Side {s + self._prime(ed)}: {p}" for s in "ab"
+                    for p in getattr(g, s).problems(self.scale.mm_per_px, u)]
+            if g.direction_by_hand:
+                todo.append("The direction was set by hand")
+        else:
+            title = "What to do:"
+        if g.ok and ed.changed:
+            todo = ["The points are well placed. Give a Reason and press Accept to save them."]
+        if todo:
+            lines.append(title)
+            for t in todo:
+                lines += textwrap.wrap("• " + t, 105, subsequent_indent="   ")
+        if not ed.complete:
+            lines.append("Only some images are checked so far. Accept checks all of them first.")
+        self.text[2].set_text("\n".join(lines))
+
         v = {n: mm(x) for n, x in ed.values_px().items()}
-        self.text[0].set_text(f"{ed.name}: " + (f"✓ {g.status}, by the checks" if g.ok else "⚠ not confirmed")
-                              + ("   (not accepted yet)" if ed.changed else ""))
-        self.text[0].set_color(GOOD if g.ok else BAD)
         line = f"Opening {v['opening']:.2f} {u}"
         if ed.by_hand:
             line += f"   (perpendicular to the traced crack {v['across_trace']:.2f} {u})"
@@ -595,13 +685,11 @@ class GaugeWindow:
                                                              ", perpendicular to the traced crack")
         self.text[1].set_text(f"{line},  slip at the crack {slip}\nDirection "
                               f"{direction_deg(ed.station):.0f}° – {state}\n" + self.branch_text())
-        out = [] if ed.complete else ["Quick check on some images only."]
-        checks = g.describe(self.scale if self.unit == "mm" else None).splitlines()[1:]
-        out += [x for r in checks if not r.strip().startswith("Recommended")
-                for x in textwrap.wrap(r[2:], 115, subsequent_indent="    ")]
-        if self.note:
-            out += textwrap.wrap("▶ " + self.note, 115)
-        self.text[2].set_text("\n".join(out))
+        # the instructions come first, and the values follow them
+        y = 0.396
+        row = 1.25 / 72 / self.fig.get_figheight()         # height of a line per point of font size
+        self.text[2].set_position((0.555, y))
+        self.text[1].set_position((0.555, y - (len(lines) * self.text[2].get_size() + 7) * row))
         label = self.buttons["Unlock direction"].label
         if label.get_text() != (now := "Lock direction" if ed.unlocked else "Unlock direction"):
             label.set_text(now)

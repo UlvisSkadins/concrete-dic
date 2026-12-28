@@ -194,6 +194,52 @@ def test_accept_saves_and_the_window_stays_open(two):
     assert not plt.fignum_exists(w.fig.number)
 
 
+@pytest.fixture
+def near_another_crack(world):
+    """A search of 65 px: branch 2, 90 px away, is an unknown crack just beyond it."""
+    images, true, path, engine, strain, _ = world
+    stations = [GaugeStation.on_path(n, path, true.point(s, -SEP / 2)) for n, s in (("C-1", 180), ("C-2", 220))]
+    placed = place_gauges(engine, images, stations, 65, path, strain=strain)
+    saved = []
+    w = GaugeWindow([GaugeEditor(engine, images, path, placed, n, strain=strain) for n in placed.gauges],
+                    Scale(0.3), on_accept=saved.append)
+    w.fig.canvas.draw()
+    yield w, saved
+    plt.close(w.fig)
+
+
+def test_the_comments_say_what_to_do_about_another_crack(near_another_crack):
+    w, _ = near_another_crack
+    text = " ".join(w.text[2].get_text().split())
+    assert "What to do" in text and "another crack about" in text
+    assert "dragging does not change that" in text and "press Accept" in text
+    assert "drag" not in w.ax_profile[0].get_title(loc="left")
+
+
+def test_every_problem_is_named_not_only_the_first(near_another_crack):
+    """Moving a badly placed point must not bring up a problem that was hidden before."""
+    w, _ = near_another_crack
+    g = w.editor.gauge
+    g.b.status, g.b.missed_px = "short", 0.5               # as for a point inside the constant part
+    todo = w.instructions()
+    assert "Drag b further" in todo[0] and "another crack" in todo[1]
+    assert len([r for r in g.reasons if r.startswith("side b")]) == 2
+
+
+def test_accept_is_visible_and_saves_once(near_another_crack):
+    w, saved = near_another_crack
+    w.reason.set_val("a separate crack")
+    w.accept()
+    w.accept()
+    w.accept()
+    assert len(saved) == 1 and saved[0].status == "not confirmed" and saved[0].accepted
+    assert "accepted by you" in w.text[0].get_text() and "(saved)" in w.text[0].get_text()
+    assert "already saved" in w.text[2].get_text() and "Nothing more to do" in w.text[2].get_text()
+    w.reason.set_val("a separate crack, older than this one")
+    w.accept()                                             # a new reason is a change
+    assert len(saved) == 2 and saved[1].reason.endswith("than this one")
+
+
 def test_no_window_without_a_display(world):
     images, _, path, engine, strain, placed = world
     with pytest.raises(RuntimeError, match="cannot open a window"):

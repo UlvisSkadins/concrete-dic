@@ -88,6 +88,7 @@ def test_search_that_ends_on_the_wedge_is_caught_by_the_strain_map(straight):
     reach = 65                                             # branch 2 is 90 px away
     (g,), _ = auto_gauges(engine, images, [st], max_offset_px=reach, strain=strain)
     assert g.b.status == "crack_beyond" and not g.ok
+    assert g.b.beyond_px == pytest.approx(SEP, abs=15)     # 1.5 grid steps: read from the strain map
     (g,), _ = auto_gauges(engine, images, [st], max_offset_px=150, strain=strain)
     assert g.ok, g.message
 

@@ -26,6 +26,8 @@
   gauge after every change. A gauge that is not confirmed can be accepted with a reason, but not set to confirmed.
   The window shows the whole crack with all its gauges, with zoom and scrolling. In a diagram of the width against
   the distance from the crack, the points are dragged into the part where the width is constant.
+  It says what to do about a gauge that is not confirmed, names every problem and not only the first, marks another
+  crack just beyond the search, and shows when a gauge has been saved.
 - `save_gauges`, `load_gauges` and `place_gauges`: keep the gauges in a file and use them again without a window.
   Their status is checked again, with a warning if it has changed.
 - `check_gauge`: check a gauge whose points are given.

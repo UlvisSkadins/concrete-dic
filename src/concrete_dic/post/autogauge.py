@@ -133,6 +133,9 @@ class GaugeSide:
              as one body; NaN if it is shorter than a subset
     missed_px : for "short", opening between the point and the end of the row, in the image
              where it is largest
+    row_status : ``status`` of this side if the point itself were well placed. For "short" and
+             "bad_point" it tells whether moving the point is enough.
+    beyond_px : for "crack_beyond", about how far away that crack is
     """
 
     status: str
@@ -143,6 +146,14 @@ class GaugeSide:
     rigid_px: tuple[float, float] = (np.nan, np.nan)
     missed_px: float = 0.0
     neighbour_px: float = np.nan      # distance to another traced branch, where the row ends
+    row_status: str = "ok"
+    beyond_px: float = np.nan
+
+    def problems(self, mm: float = 1.0, unit: str = "px") -> list[str]:
+        """Everything that keeps this side from being confirmed, not only the first thing."""
+        return [_REASON[s].format(hi=self.plateau_px[1] * mm, missed=self.missed_px * mm,
+                                  beyond=self.beyond_px * mm, u=unit)
+                for s in dict.fromkeys((self.status, self.row_status)) if s != "ok"]
 
 
 _REASON = {
@@ -150,7 +161,7 @@ _REASON = {
     "no_plateau": "the opening still changes with gauge length",
     "no_match": "too few points match",
     "lost_beyond": "points beyond {hi:.0f} {u} do not match, there may be another branch",
-    "crack_beyond": "there is a crack just beyond the search",
+    "crack_beyond": "the strain map has another crack about {beyond:.0f} {u} away, just beyond the search",
     "short": "further out than this point the opening changes by up to another {missed:.2f} {u}",
     "bad_point": "this point does not match well enough",
     "narrow": "no constant opening can be shown before the next branch",
@@ -203,8 +214,7 @@ class AutoGauge:
     @property
     def reasons(self) -> list[str]:
         """Why the gauge is not confirmed; empty if it is."""
-        out = [f"side {n}: " + _REASON[s.status].format(hi=s.plateau_px[1], missed=s.missed_px, u="px")
-               for n, s in (("a", self.a), ("b", self.b)) if s.status != "ok"]
+        out = [f"side {n}: {p}" for n, s in (("a", self.a), ("b", self.b)) for p in s.problems()]
         if self.direction_by_hand:
             out.append(f"the direction was set by hand, {self.deviation_deg:.1f}° from the "
                        "perpendicular to the traced crack")
@@ -231,8 +241,7 @@ class AutoGauge:
                 out.append(f"  side {label}: constant from {side.plateau_px[0] * mm:.0f} {u} to {end} "
                            f"{side.plateau_px[1] * mm:.0f} {u}")
             else:
-                out.append(f"  side {label}: NOT CONFIRMED: " + _REASON[side.status].format(
-                    hi=side.plateau_px[1] * mm, missed=side.missed_px * mm, u=u))
+                out += [f"  side {label}: NOT CONFIRMED: {p}" for p in side.problems(mm, u)]
             for lo, hi, w in side.levels:
                 out.append(f"    a point {lo * mm:.0f}–{hi * mm:.0f} {u} away would give only "
                            f"{w * mm:.2f} {u} opening")
@@ -387,9 +396,9 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
     tol = np.maximum(tol_px, tol_rel * np.abs(w))
     kc = int(np.argmax(np.abs(w)))
 
-    def crack_beyond(sign, n):
+    def crack_beyond(sign, n):                             # about how far away it is, or NaN
         if strain is None:
-            return False
+            return np.nan
         ahead = 2 * subset if look_ahead_px is None else look_ahead_px
         h = float(strain.x[1] - strain.x[0])
         o = np.arange(offs[n - 1], offs[n - 1] + ahead + h / 2, h / 2)
@@ -398,7 +407,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         inside = (c >= 0) & (c < len(strain.x)) & (r >= 0) & (r < len(strain.y))
         cls = crack_classes(strain, strain_image, threshold,
                             crack_quality=crack_quality)[r[inside], c[inside]]
-        return bool(np.any((cls == CRACKED) | (cls == FAILED)))
+        hit = (cls == CRACKED) | (cls == FAILED)
+        return float(o[inside][hit].mean()) if hit.any() else np.nan
 
     def side_result(side, fixed):
         p, good, n = rows[side]
@@ -416,7 +426,7 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         if idx.size < 2:
             status = "edge" if n < len(offs) else "no_match"
             return GaugeSide(status, name, np.nan if at is None else float(offs[at]),
-                             (np.nan, np.nan), neighbour_px=neighbour)
+                             (np.nan, np.nan), neighbour_px=neighbour, row_status=status)
         # the longest part, counted from the far end, in which nothing changes
         first = idx[-1]
         for j0 in idx:
@@ -434,6 +444,7 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         # half a subset further than needed, to stay clear of the crack
         clear = idx[offs[idx] >= lo + subset // 2]
         pick = clear[0] if hi - lo >= need and clear.size else idx[-1]
+        beyond = np.nan
         if np.isfinite(stop[side]):
             # subsets that touch the next branch do not match, and that is expected
             if hi - lo < need:
@@ -446,11 +457,11 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
             status = "edge" if n < len(offs) else "no_plateau"
         elif n - 1 - idx[-1] >= 2:
             status = "lost_beyond"
-        elif crack_beyond(sign, n):
+        elif np.isfinite(beyond := crack_beyond(sign, n)):
             status = "crack_beyond"
         else:
             status = "ok"
-        missed = 0.0
+        missed, row_status = 0.0, status
         if at is not None:
             pick = at
             if at < first:
@@ -463,7 +474,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         rigid = next(((float(offs[i]), float(offs[j])) for i, j in parts if i <= pick <= j),
                      (np.nan, np.nan))
         return GaugeSide(status, candidates.point_name(station.name, side, int(pick)),
-                         float(offs[pick]), (lo, hi), levels, rigid, missed, neighbour)
+                         float(offs[pick]), (lo, hi), levels, rigid, missed, neighbour,
+                         row_status, beyond)
 
     pa, pb, ga, gb = rows["a"][0], rows["b"][0], matched["a"], matched["b"]
     both = ga & gb

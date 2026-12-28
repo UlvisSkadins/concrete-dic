@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "2D Digital Image Correlation tools for concrete structures – crack maps, virtual gauges, crack width, rotations"
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 authors = [{ name = "Ulvis Skadins" }]
 dependencies = [
     "numpy>=1.24",
@@ -22,7 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 pyvale = ["pyvale"]
-sundic = ["sundic"]
+sundic = ["SUN-DIC"]
 gui = ["napari[all]"]
 
 [tool.setuptools.packages.find]

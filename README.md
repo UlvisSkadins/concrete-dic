@@ -23,11 +23,12 @@ cd concrete-dic
 python -m venv .venv
 .venv\Scripts\activate            # Windows   (Linux/macOS: source .venv/bin/activate)
 pip install -e .[dev]
-pytest                            # 10 tests, ~10 s
+pytest
 python examples/demo_synthetic.py # writes examples/output/*.png and results.csv
 ```
 
 With Anaconda: `conda create -n dic python=3.12` → `conda activate dic` → `pip install -e .[dev]`.
+Python 3.12 or later is needed.
 
 ## Quick use
 

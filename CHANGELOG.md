@@ -8,9 +8,13 @@
   `crack_classes` returns the failed points as a class of their own, and `plot_crack_map` draws them in orange.
 - `ImageSequence` kept every image in memory. It now loads images as float32 when needed and keeps the last
   two (`cache_size`).
+- The `sundic` extra could not be installed: the package on PyPI is called `SUN-DIC`.
 
 ### Added
 - `load_sequence(..., crop=(x0, y0, x1, y1))`, with `to_crop` and `to_full` to convert coordinates.
+
+### Changed
+- Python 3.12 or later is required (was 3.10), because SUN-DIC needs it.
 
 ## 0.1.0 – 2026-12-15
 - Stage 1 scaffold: image I/O with EXIF times, scale, built-in IC-GN subset DIC engine,

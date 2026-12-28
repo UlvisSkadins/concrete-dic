@@ -16,9 +16,10 @@ from .calib.scale import Scale, ScaleFit, fit_scale
 from .engine.base import DisplacementField, PointTracks
 from .engine.builtin import SubsetEngine
 from .post.strain import StrainField, compute_strain, crack_classes, crack_map
-from .post.autogauge import (AutoGauge, GaugeStation, auto_gauges, choose_gauge,
+from .post.autogauge import (AutoGauge, GaugeStation, auto_gauges, check_gauge, choose_gauge,
                              gauge_candidates)
 from .post.cracks import CrackPath, trace_crack
+from .post.gauge_edit import GaugeEditor, GaugeRecord, load_gauges, place_gauges, save_gauges
 from .post.gauges import Gauge, gauge_series, gauges_to_frame
 from .sync.external import load_external, merge_on_time
 from .sync.offset import TimeOffset, fit_time_offset
@@ -30,7 +31,8 @@ __all__ = [
     "DisplacementField", "PointTracks", "SubsetEngine",
     "StrainField", "compute_strain", "crack_classes", "crack_map",
     "CrackPath", "trace_crack",
-    "AutoGauge", "GaugeStation", "auto_gauges", "choose_gauge", "gauge_candidates",
+    "AutoGauge", "GaugeStation", "auto_gauges", "check_gauge", "choose_gauge", "gauge_candidates",
+    "GaugeEditor", "GaugeRecord", "load_gauges", "place_gauges", "save_gauges",
     "Gauge", "gauge_series", "gauges_to_frame",
     "load_external", "merge_on_time", "TimeOffset", "fit_time_offset",
 ]

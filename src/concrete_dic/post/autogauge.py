@@ -9,9 +9,14 @@ branch the concrete moves as one body, and the displacement across the crack sto
 changing with distance. Each side must reach such a plateau, and keep it **to the end
 of the row**: a flat part followed by a step is a wedge, not the end of the crack.
 
+A gauge set by hand (``gauge_edit.py``) goes through ``check_gauge``, which uses the same
+rules and the same rows: always to the end of the search, so a shorter gauge cannot pass
+by leaving the rest of the row out.
+
 Rotation of the two sides hardly matters for the opening (it enters with 1 − cos θ),
-but it does for the sliding (sin θ × gauge length). Do not read ``sliding_mm`` of a long
-gauge as slip of the crack.
+but it does for the sliding (sin θ × gauge length). ``sliding_mm`` of a gauge is therefore
+not the slip of the crack. ``slip_mm`` is: the movement along the crack of each side, as a
+straight line through the points on its sound part, extrapolated to the crack.
 
 The opening is measured along the direction of the gauge. If that is off by δ, the
 result changes by w (1 − cos δ), plus the sliding times sin δ. The direction of a traced
@@ -112,8 +117,14 @@ class GaugeSide:
              "no_match"      too few points match well enough
              "lost_beyond"   constant, but the points beyond it do not match: maybe another branch
              "crack_beyond"  constant, but the strain map has a crack just past the row
+             and only for a point set by hand:
+             "short"         the opening still changes further out than the point
+             "bad_point"     the point itself does not match well enough
     levels : earlier constant parts at the check image, as (from_px, to_px, opening_px):
              what a gauge ending there would have shown
+    rigid_px : constant part that holds the point, where this side moves as one body;
+             NaN if it is shorter than a subset
+    missed_px : opening between the point and the end of the row, for "short"
     """
 
     status: str
@@ -121,6 +132,28 @@ class GaugeSide:
     offset_px: float
     plateau_px: tuple[float, float]
     levels: list[tuple[float, float, float]] = field(default_factory=list)
+    rigid_px: tuple[float, float] = (np.nan, np.nan)
+    missed_px: float = 0.0
+
+
+_REASON = {
+    "edge": "the specimen ends before a constant opening can be shown",
+    "no_plateau": "the opening still changes with gauge length",
+    "no_match": "too few points match",
+    "lost_beyond": "points beyond {hi:.0f} px do not match, there may be another branch",
+    "crack_beyond": "there is a crack just beyond the search",
+    "short": "the opening changes by {missed:.2f} px more further out than this point",
+    "bad_point": "this point does not match well enough",
+}
+_ADVICE = {
+    "edge": "try another place along the crack, or a smaller subset",
+    "no_plateau": "look at the curve and the crack map, and decide which cracks belong together",
+    "no_match": "try another place along the crack",
+    "lost_beyond": "look for another branch on the photo",
+    "crack_beyond": "decide whether that crack belongs to this one",
+    "short": "move the point further out, or state which cracks are left out",
+    "bad_point": "move the point away from the crack",
+}
 
 
 @dataclass
@@ -137,10 +170,27 @@ class AutoGauge:
     check_image: int
     curve: pd.DataFrame
     min_quality: float
+    manual: bool = False              # at least one thing was set by hand
+    direction_by_hand: bool = False   # not perpendicular to the traced crack: never confirmed
+    deviation_deg: float = 0.0        # from the perpendicular to the traced crack
 
     @property
     def ok(self) -> bool:
-        return self.a.status == "ok" and self.b.status == "ok"
+        return self.a.status == "ok" and self.b.status == "ok" and not self.direction_by_hand
+
+    @property
+    def status(self) -> str:
+        return "confirmed" if self.ok else "not confirmed"
+
+    @property
+    def reasons(self) -> list[str]:
+        """Why the gauge is not confirmed; empty if it is."""
+        out = [f"side {n}: " + _REASON[s.status].format(hi=s.plateau_px[1], missed=s.missed_px)
+               for n, s in (("a", self.a), ("b", self.b)) if s.status != "ok"]
+        if self.direction_by_hand:
+            out.append(f"the direction was set by hand, {self.deviation_deg:.1f}° from the "
+                       "perpendicular to the traced crack")
+        return out
 
     @property
     def length_px(self) -> float:
@@ -148,21 +198,38 @@ class AutoGauge:
 
     @property
     def message(self) -> str:
-        text = {
-            "ok": "constant from {0:.0f} px to the end of the search at {1:.0f} px",
-            "edge": "NOT CONFIRMED: the specimen ends before a constant opening can be shown",
-            "no_plateau": "NOT CONFIRMED: the opening still changes with gauge length",
-            "no_match": "NOT CONFIRMED: too few points match",
-            "lost_beyond": "NOT CONFIRMED: points beyond {1:.0f} px do not match, "
-                           "there may be another branch",
-            "crack_beyond": "NOT CONFIRMED: there is a crack just beyond the search",
-        }
-        out = [f"{self.name}: " + ("ok" if self.ok else "not confirmed")]
+        out = [f"{self.name}: " + ("ok" if self.ok else "not confirmed")
+               + (" (set by hand)" if self.manual else "")]
         for label, side in (("a", self.a), ("b", self.b)):
-            out.append(f"  side {label}: " + text[side.status].format(*side.plateau_px))
+            if side.status == "ok":
+                out.append(f"  side {label}: constant from {side.plateau_px[0]:.0f} px to the end "
+                           f"of the search at {side.plateau_px[1]:.0f} px")
+            else:
+                out.append(f"  side {label}: NOT CONFIRMED: " + _REASON[side.status].format(
+                    hi=side.plateau_px[1], missed=side.missed_px))
             for lo, hi, w in side.levels:
                 out.append(f"    a point {lo:.0f}–{hi:.0f} px away would give only {w:.2f} px opening")
+        if self.direction_by_hand:
+            out.append(f"  NOT CONFIRMED: {self.reasons[-1]}")
+        if not self.ok and not self.manual:
+            todo = dict.fromkeys(_ADVICE[s.status] for s in (self.a, self.b) if s.status != "ok")
+            out.append("  Recommended: adjust this gauge by hand (gauge_window.adjust_gauge) – "
+                       + "; ".join(todo))
         return "\n".join(out)
+
+    def side_curve(self, side: str) -> tuple[np.ndarray, np.ndarray]:
+        """(length_px, opening_px) at ``check_image`` when only this side is lengthened.
+
+        The other point stays where it is, so the curve passes through the present gauge.
+        """
+        other = self.b if side == "a" else self.a
+        offs = self.curve["offset_px"].to_numpy()
+        if other.point is None:
+            return offs + np.nan, offs + np.nan
+        j = int(np.argmin(np.abs(offs - other.offset_px)))
+        fixed = self.curve["b_px" if side == "a" else "a_px"].to_numpy()[j]
+        p = self.curve[f"{side}_px"].to_numpy()
+        return offs + other.offset_px, (fixed - p if side == "a" else p - fixed)
 
     def gauge(self, allow_unconfirmed: bool = False) -> Gauge:
         if self.a.point is None or self.b.point is None:
@@ -173,12 +240,41 @@ class AutoGauge:
 
     def series(self, tracks: PointTracks, scale: Scale | None = None,
                allow_unconfirmed: bool = False) -> pd.DataFrame:
-        """``gauge_series`` of the chosen gauge; NaN from the first untrusted image on."""
+        """``gauge_series`` of the chosen gauge; NaN from the first untrusted image on.
+
+        ``opening_mm`` is the width of the crack and ``slip_mm`` its slip, both in the
+        direction of the gauge. ``slip_mm`` is NaN where a side has no constant part of at
+        least one subset to extrapolate from.
+        """
         df = gauge_series(tracks, self.gauge(allow_unconfirmed), scale)
+        df["slip_mm"] = self.slip_px(tracks) * (scale or Scale.identity()).mm_per_px
         lost = np.cumsum(~(df["quality"].to_numpy() >= self.min_quality)) > 0
         df.loc[lost, [c for c in df.columns if c not in ("image", "quality")]] = np.nan
         df["confirmed"] = self.ok
         return df
+
+    def slip_px(self, tracks: PointTracks) -> np.ndarray:
+        """Movement of side b along the crack relative to side a, at the crack, per image."""
+        d = tracks[self.b.point][0] - tracks[self.a.point][0]
+        along = np.array([-d[1], d[0]]) / np.hypot(*d)     # as sliding_mm in gauge_series
+        index = {n: i for i, n in enumerate(tracks.names)}
+        offs = self.curve["offset_px"].to_numpy()
+        at_crack = []
+        for side, s, sign in (("a", self.a, -1), ("b", self.b, 1)):
+            lo, hi = s.rigid_px
+            use = [(sign * o, index[n]) for j, o in enumerate(offs) if lo <= o <= hi
+                   and (n := GaugeCandidates.point_name(self.name, side, j)) in index]
+            out = np.full(tracks.xy.shape[0], np.nan)
+            if use:
+                x, i = np.array([u[0] for u in use]), [u[1] for u in use]
+                y, q = tracks.displacement[:, i] @ along, tracks.quality[:, i]
+                for k in range(len(out)):
+                    good = (q[k] >= self.min_quality) & np.isfinite(y[k])
+                    # rows may lose points in later images; half of the part must remain
+                    if good.sum() >= 4 and np.ptp(x[good]) >= 0.5 * (hi - lo):
+                        out[k] = np.polyfit(x[good], y[k, good], 1)[1]
+            at_crack.append(out)
+        return at_crack[1] - at_crack[0]
 
 
 def _levels(offsets, p, usable, tol, min_len):
@@ -204,7 +300,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
                  tol_rel: float = 0.02, plateau_px: float | None = None,
                  strain: StrainField | None = None, strain_image: int = -1,
                  threshold: float = 2e-3, look_ahead_px: float | None = None,
-                 crack_quality: float | None = 0.95) -> AutoGauge:
+                 crack_quality: float | None = 0.95,
+                 fixed_px: tuple[float | None, float | None] = (None, None)) -> AutoGauge:
     """Shortest gauge at ``station`` that contains the whole crack.
 
     images      : indices of the images in which the gauge must hold (default all). Include
@@ -218,6 +315,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
                   ``look_ahead_px`` (default two subsets) beyond the end of the rows.
                   Without it, a search that ends on a wedge cannot be recognised.
     threshold, crack_quality : as in ``crack_map``, for that search
+    fixed_px    : distances of points a and b from the crack, if they are given and only
+                  have to be checked – see ``check_gauge``
     """
     offs, subset = candidates.offsets_px, candidates.subset
     need = float(subset if plateau_px is None else plateau_px)
@@ -263,13 +362,20 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
                             crack_quality=crack_quality)[r[inside], c[inside]]
         return bool(np.any((cls == CRACKED) | (cls == FAILED)))
 
-    def side_result(side):
+    def side_result(side, fixed):
         p, good, n = rows[side]
         sign = -1 if side == "a" else 1
         idx = np.flatnonzero(good)
+        at, name = None, None
+        if fixed is not None:
+            if n == 0:
+                raise ValueError(f"{station.name}: no room for a point on side {side}")
+            at = int(np.argmin(np.abs(offs[:n] - fixed)))
+            name = candidates.point_name(station.name, side, at)
         if idx.size < 2:
             status = "edge" if n < len(offs) else "no_match"
-            return GaugeSide(status, None, np.nan, (np.nan, np.nan))
+            return GaugeSide(status, name, np.nan if at is None else float(offs[at]),
+                             (np.nan, np.nan))
         # the longest part, counted from the far end, in which nothing changes
         first = idx[-1]
         for j0 in idx:
@@ -278,8 +384,8 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
                 first = j0
                 break
         lo, hi = float(offs[first]), float(offs[idx[-1]])
-        levels = []
-        for i, j in _levels(offs, p[kc], good, tol[kc], need):
+        levels, parts = [], _levels(offs, p[kc], good, tol[kc], need)
+        for i, j in parts:
             if j < first:
                 here = np.median(p[kc, i:j + 1])
                 w_here = (here - far["a"][kc]) if side == "b" else (far["b"][kc] - here)
@@ -295,8 +401,20 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
             status = "crack_beyond"
         else:
             status = "ok"
+        rigid, missed = (lo, hi), 0.0
+        if at is not None:
+            pick = at
+            if at < first:
+                status = "short"
+                missed = float(abs(p[kc, at] - far[side][kc]))
+                rigid = next(((float(offs[i]), float(offs[j])) for i, j in parts if i <= at <= j),
+                             (np.nan, np.nan))
+            if not good[at]:
+                status = "bad_point"
+        if not rigid[1] - rigid[0] >= need:
+            rigid = (np.nan, np.nan)
         return GaugeSide(status, candidates.point_name(station.name, side, int(pick)),
-                         float(offs[pick]), (lo, hi), levels)
+                         float(offs[pick]), (lo, hi), levels, rigid, missed)
 
     (pa, ga, _), (pb, gb, _) = rows["a"], rows["b"]
     both = ga & gb
@@ -304,8 +422,20 @@ def choose_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: Gaug
         "offset_px": offs, "length_px": 2 * offs,
         "opening_px": np.where(both, pb[kc] - pa[kc], np.nan),
         "a_px": np.where(ga, pa[kc], np.nan), "b_px": np.where(gb, pb[kc], np.nan)})
-    return AutoGauge(station.name, side_result("a"), side_result("b"), int(k_req[kc]), curve,
-                     min_quality)
+    return AutoGauge(station.name, side_result("a", fixed_px[0]), side_result("b", fixed_px[1]),
+                     int(k_req[kc]), curve, min_quality)
+
+
+def check_gauge(tracks: PointTracks, candidates: GaugeCandidates, station: GaugeStation,
+                a_px: float, b_px: float, **choose) -> AutoGauge:
+    """Check a gauge whose points are given, by the rules of ``choose_gauge``.
+
+    a_px, b_px : distances of the two points from the crack; the nearest candidates are used
+    choose     : as for ``choose_gauge``
+    """
+    g = choose_gauge(tracks, candidates, station, fixed_px=(a_px, b_px), **choose)
+    g.manual = True
+    return g
 
 
 def auto_gauges(engine: Engine, images, stations: list[GaugeStation], max_offset_px: float,

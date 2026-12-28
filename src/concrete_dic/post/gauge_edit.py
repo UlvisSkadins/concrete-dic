@@ -13,6 +13,10 @@ Three rules keep an adjusted gauge honest:
   a gauge shorter therefore cannot make it pass.
 * The width is the opening perpendicular to the traced crack. A direction set by hand can be
   accepted but is never confirmed.
+
+Where a crack splits, each branch can have a gauge of its own, perpendicular to that branch.
+``neighbours`` are the other traced branches: a gauge is judged only up to them, and is called
+"one branch". ``compare_branches`` sets the branches against the opening across all of them.
 """
 
 from __future__ import annotations
@@ -23,7 +27,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
+from ..calib.scale import Scale
 from ..engine.base import Engine, PointTracks
 from .autogauge import (AutoGauge, GaugeCandidates, GaugeStation, check_gauge, choose_gauge,
                         gauge_candidates)
@@ -65,6 +71,73 @@ def _crossing(a, b, path: CrackPath, near) -> np.ndarray | None:
         return None
     xy = a + t[hit, None] * d
     return xy[np.argmin(np.hypot(*(xy - near).T))]
+
+
+def _neighbour_px(station: GaugeStation, neighbours, reach_px: float) -> tuple[float, float]:
+    """Distance along side a and side b to the nearest of the other branches."""
+    out = []
+    c, n = np.array([station.x, station.y]), np.array([station.nx, station.ny])
+    for sign in (-1, 1):
+        far = c + sign * reach_px * n
+        hits = [x for p in neighbours or () if (x := _crossing(c, far, p, c)) is not None]
+        out.append(min((float(np.hypot(*(x - c))) for x in hits), default=np.nan))
+    return tuple(out)
+
+
+def station_opposite(name: str, station: GaugeStation, branch: CrackPath, reach_px: float) -> GaugeStation:
+    """Station on another branch, where the line of ``station`` crosses it on either side.
+
+    Its direction is perpendicular to that branch, not to the first one.
+    """
+    c, n = np.array([station.x, station.y]), np.array([station.nx, station.ny])
+    x = _crossing(c - reach_px * n, c + reach_px * n, branch, c)
+    if x is None:
+        raise ValueError(f"The line of {station.name} does not cross the other branch within {reach_px:g} px")
+    return GaugeStation.on_path(name, branch, x)
+
+
+def compare_branches(whole: AutoGauge, whole_tracks: PointTracks,
+                     parts: list[tuple[AutoGauge, PointTracks]],
+                     scale: Scale | None = None) -> pd.DataFrame:
+    """Opening across a split crack against the sum of its branches, per image.
+
+    whole_mm   : opening of ``whole``, the gauge across all branches
+    part<i>_mm : opening of each branch gauge **in the direction of** ``whole``. This differs
+                 from the width of that branch, which is perpendicular to the branch itself.
+    between_mm : whole less the parts: strain, rotation and fine cracks of the concrete that no
+                 branch gauge covers, mostly the wedge between the branches. If the wedge moves
+                 as one body this is zero, wherever on it the inner points are.
+    Lost points give NaN.
+    """
+    mm = (scale or Scale.identity()).mm_per_px
+    d = whole_tracks[whole.b.point][0] - whole_tracks[whole.a.point][0]
+    n = d / np.hypot(*d)
+
+    def along(g, t):
+        i, j = (t.names.index(s.point) for s in (g.a, g.b))
+        v = (t.displacement[:, j] - t.displacement[:, i]) @ n * mm
+        lost = np.cumsum(~(t.quality[:, [i, j]].min(axis=1) >= g.min_quality)) > 0
+        return np.where(lost, np.nan, v)
+
+    out = pd.DataFrame({"whole_mm": along(whole, whole_tracks)})
+    for i, (g, t) in enumerate(parts, 1):
+        out[f"part{i}_mm"] = along(g, t)
+    out["between_mm"] = out["whole_mm"] - out.filter(like="part").sum(axis=1, skipna=False)
+    return out
+
+
+def inner_spread_px(g: AutoGauge) -> float:
+    """Change of a branch width at the check image while its inner point is moved over the
+    whole constant part of the concrete between the branches. NaN without a neighbour."""
+    out = []
+    for side in "ab":
+        s = getattr(g, side)
+        if np.isfinite(s.neighbour_px):
+            _, w = g.side_curve(side)
+            offs = g.curve["offset_px"].to_numpy()
+            w = w[(offs >= s.plateau_px[0]) & (offs <= s.plateau_px[1]) & np.isfinite(w)]
+            out.append(float(np.ptp(w)) if w.size else np.nan)
+    return max(out) if out else np.nan
 
 
 @dataclass
@@ -172,24 +245,32 @@ def load_gauges(path: str | Path, reference_image: str, to_crop=lambda p: p) -> 
 
 @dataclass
 class PlacedGauges:
-    """Result of ``place_gauges``: gauges and records by name, and what they came from."""
+    """Result of ``place_gauges``: gauges and records by name, and what they came from.
+
+    wholes : for each gauge on one branch, the automatic gauge on the same line across all
+             branches
+    """
 
     gauges: dict[str, AutoGauge]
     records: dict[str, GaugeRecord]
     candidates: GaugeCandidates
     tracks: PointTracks
+    wholes: dict[str, AutoGauge] = field(default_factory=dict)
 
 
 def place_gauges(engine: Engine, images, stations: list[GaugeStation], max_offset_px: float,
-                 path: CrackPath, saved: dict[str, GaugeRecord] | None = None,
+                 path: CrackPath | dict[str, CrackPath],
+                 saved: dict[str, GaugeRecord] | None = None,
                  notes: dict[str, str] | None = None, subset: int | None = None,
                  spacing_px: float | None = None, roi=None, mask=None, track=None,
-                 **choose) -> PlacedGauges:
+                 neighbours: dict[str, list[CrackPath]] | None = None, **choose) -> PlacedGauges:
     """Gauges from the saved file where it has them, automatic ones elsewhere. No window.
 
     A saved gauge keeps its points and is checked again. If its status is no longer the saved
     one, the new status counts and a warning is given.
 
+    path   : the traced crack, or {gauge: branch} if they are on different branches
+    neighbours : {gauge: other branches}, for gauges that measure one branch only
     notes  : {gauge: main gauge} for values that only comment on another gauge
     track  : ``track(points) -> PointTracks``, instead of ``engine.track_points(images, …)``,
              for example to keep the result between runs
@@ -201,7 +282,7 @@ def place_gauges(engine: Engine, images, stations: list[GaugeStation], max_offse
         raise ValueError("Give the subset size used by the engine")
     if "required_images" in choose:
         choose["images"] = choose.pop("required_images")
-    used = []
+    used, reused = [], set()
     for st in stations:
         r = saved.get(st.name)
         if r is None or not (np.isfinite(r.a_px) and np.isfinite(r.b_px)):
@@ -214,13 +295,21 @@ def place_gauges(engine: Engine, images, stations: list[GaugeStation], max_offse
             raise ValueError(f"{st.name} was checked out to {r.max_offset_px:g} px. A search of only "
                              f"{max_offset_px:g} px could miss a branch that was seen then")
         used.append(r.station)
+        reused.add(st.name)
     cand = gauge_candidates(used, subset, max_offset_px, spacing_px, roi, mask)
     tracks = track(cand.points) if track else engine.track_points(images, cand.points)
 
-    gauges, records = {}, {}
-    for given, st in zip(stations, used):
+    gauges, records, wholes = {}, {}, {}
+    paths, plain = path, choose
+    for st in used:
         r = saved.get(st.name)
-        if r is None or st is given:
+        path = paths[st.name] if isinstance(paths, dict) else paths
+        near = _neighbour_px(st, (neighbours or {}).get(st.name), max_offset_px + subset)
+        choose = plain | {"neighbour_px": near}
+        if np.isfinite(near).any():
+            wholes[st.name] = choose_gauge(tracks, cand, st, **plain)
+            _judge_direction(wholes[st.name], st, path, by_hand=False)
+        if st.name not in reused:
             g = choose_gauge(tracks, cand, st, **choose)
             _judge_direction(g, st, path, by_hand=False)
             rec = GaugeRecord.from_auto(g, st, cand, max_offset_px, notes.get(st.name))
@@ -243,7 +332,7 @@ def place_gauges(engine: Engine, images, stations: list[GaugeStation], max_offse
                 warnings.warn(f"{st.name} was saved as {r.status}, but is now {g.status}. "
                               f"Look at it again.\n{g.message}", stacklevel=2)
         gauges[st.name], records[st.name] = g, rec
-    return PlacedGauges(gauges, records, cand, tracks)
+    return PlacedGauges(gauges, records, cand, tracks, wholes)
 
 
 def _judge_direction(g: AutoGauge, station: GaugeStation, path: CrackPath, by_hand: bool) -> None:
@@ -296,13 +385,18 @@ class GaugeEditor:
                    and steps small enough for the tracking to follow (default: all).
     images, engine : only used when points have to be tracked again
     margin_px    : how far points may move during the test, for cutting out the images
+    neighbours   : the other branches, if this gauge measures one branch only
+    share        : another editor of the same images, to keep the quick images only once
     choose       : as for ``choose_gauge`` (``required_images`` instead of ``images``)
     """
 
     def __init__(self, engine: Engine, images, path: CrackPath, placed: PlacedGauges, name: str,
-                 quick_images=None, roi=None, mask=None, margin_px: float = 100.0, **choose):
+                 quick_images=None, roi=None, mask=None, margin_px: float = 100.0,
+                 neighbours: list[CrackPath] | None = None, share: "GaugeEditor | None" = None,
+                 **choose):
         self.engine, self.images, self.path, self.name = engine, images, path, name
         self.roi, self.mask, self.margin_px = roi, mask, margin_px
+        self.neighbours = list(neighbours or ())
         if "required_images" in choose:
             choose["images"] = choose.pop("required_images")
         self.required = choose.pop("images", None)
@@ -316,7 +410,8 @@ class GaugeEditor:
         self._quick = self._all if quick_images is None else [int(i) for i in quick_images]
         if self._quick[0] != 0 or not set(self._quick) <= set(self._all):
             raise ValueError("quick_images must start with 0 and be among the required images")
-        self._quick_images = _Chosen(images, self._quick, keep=True)
+        self._quick_images = (share._quick_images if share is not None and share._quick == self._quick
+                              else _Chosen(images, self._quick, keep=True))
         self._start = (self.record.station, self.record.a_px, self.record.b_px,
                        self.record.direction != "traced", placed.candidates, placed.tracks,
                        list(range(n)), True)
@@ -342,7 +437,17 @@ class GaugeEditor:
     def _set(self, station, a_px, b_px, by_hand, candidates, tracks, frames, complete) -> None:
         """``frames``: which images of the sequence ``tracks`` holds."""
         required = [k for k, i in enumerate(frames) if i in self._all]
-        g = check_gauge(tracks, candidates, station, a_px, b_px, images=required, **self.choose)
+        near = _neighbour_px(station, self.neighbours, self._offsets[-1] + self._subset)
+        # a point past the other branch would measure both: stop before it
+        a_px, b_px = (min(o, self._offsets[max(np.searchsorted(self._offsets, m) - 1, 0)])
+                      if np.isfinite(m) else o for o, m in zip((a_px, b_px), near))
+        g = check_gauge(tracks, candidates, station, a_px, b_px, images=required,
+                        neighbour_px=near, **self.choose)
+        self.whole = None
+        if g.one_branch:
+            self.whole = choose_gauge(tracks, candidates, station, images=required, **self.choose)
+            self.whole.check_image = frames[self.whole.check_image]
+            _judge_direction(self.whole, station, self.path, False)
         g.check_image = frames[g.check_image]              # as an index of the whole sequence
         _judge_direction(g, station, self.path, by_hand)
         self.station, self.gauge, self.by_hand = station, g, g.direction_by_hand
@@ -398,7 +503,34 @@ class GaugeEditor:
         return {"opening": float(rel @ s), "across_trace": float(rel @ n),
                 "slip": float(self.gauge.slip_px(self.tracks)[self._k])}
 
+    def relative_px(self, image: int, gauge: AutoGauge | None = None) -> np.ndarray:
+        """Movement of point b relative to point a up to ``image`` (x, y); NaN if not tracked."""
+        g = self.gauge if gauge is None else gauge
+        if image not in self._frames or g.a.point is None or g.b.point is None:
+            return np.full(2, np.nan)
+        k = self._frames.index(image)
+        i, j = (self.tracks.names.index(s.point) for s in (g.a, g.b))
+        return self.tracks.displacement[k, j] - self.tracks.displacement[k, i]
+
+    def compare(self, other: "GaugeEditor") -> dict[str, float]:
+        """This branch and the ``other`` one against the opening across both, on the line of
+        this gauge and at its check image. As ``compare_branches``, in px."""
+        n = np.array([self.station.nx, self.station.ny])
+        k = self.gauge.check_image
+        this, that = float(self.relative_px(k) @ n), float(other.relative_px(k) @ n)
+        whole = float(self.relative_px(k, self.whole) @ n) if self.whole else np.nan
+        return {"whole": whole, "this": this, "other": that, "between": whole - this - that}
+
     # ------------------------------------------------------------------ changes
+    def slide(self, side: str, offset_px: float) -> None:
+        """Move a point along the line of the gauge to this distance from the crack. Needs no
+        tracking and does not change the direction, locked or not."""
+        end = self._row_end(self.candidates, self.name, side)
+        o = float(np.clip(offset_px, self._offsets[0], self._offsets[end]))
+        a, b = (o, self.b_px) if side == "a" else (self.a_px, o)
+        self._set(self.station, a, b, self.by_hand, self.candidates, self.tracks, self._frames,
+                  self.complete)
+
     def move_point(self, side: str, x: float, y: float) -> None:
         """Move point "a" or "b" towards (x, y), reference position in px.
 
@@ -407,12 +539,7 @@ class GaugeEditor:
         """
         if not self.unlocked:
             st, sign = self.station, -1 if side == "a" else 1
-            o = sign * ((x - st.x) * st.nx + (y - st.y) * st.ny)
-            end = self._row_end(self.candidates, st.name, side)
-            o = float(np.clip(o, self._offsets[0], self._offsets[end]))
-            a, b = (o, self.b_px) if side == "a" else (self.a_px, o)
-            self._set(st, a, b, self.by_hand, self.candidates, self.tracks, self._frames,
-                      self.complete)
+            self.slide(side, sign * ((x - st.x) * st.nx + (y - st.y) * st.ny))
             return
         p = self.points
         p[side] = np.array([x, y], float)

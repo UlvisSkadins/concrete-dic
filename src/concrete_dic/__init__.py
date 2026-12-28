@@ -18,8 +18,9 @@ from .engine.builtin import SubsetEngine
 from .post.strain import StrainField, compute_strain, crack_classes, crack_map
 from .post.autogauge import (AutoGauge, GaugeStation, auto_gauges, check_gauge, choose_gauge,
                              gauge_candidates)
-from .post.cracks import CrackPath, trace_crack
-from .post.gauge_edit import GaugeEditor, GaugeRecord, load_gauges, place_gauges, save_gauges
+from .post.cracks import CrackPath, find_branches, trace_crack
+from .post.gauge_edit import (GaugeEditor, GaugeRecord, compare_branches, load_gauges, place_gauges,
+                             save_gauges, station_opposite)
 from .post.gauges import Gauge, gauge_series, gauges_to_frame
 from .sync.external import load_external, merge_on_time
 from .sync.offset import TimeOffset, fit_time_offset
@@ -30,9 +31,10 @@ __all__ = [
     "ImageSequence", "load_sequence", "Scale", "ScaleFit", "fit_scale",
     "DisplacementField", "PointTracks", "SubsetEngine",
     "StrainField", "compute_strain", "crack_classes", "crack_map",
-    "CrackPath", "trace_crack",
+    "CrackPath", "find_branches", "trace_crack",
     "AutoGauge", "GaugeStation", "auto_gauges", "check_gauge", "choose_gauge", "gauge_candidates",
-    "GaugeEditor", "GaugeRecord", "load_gauges", "place_gauges", "save_gauges",
+    "GaugeEditor", "GaugeRecord", "compare_branches", "load_gauges", "place_gauges", "save_gauges",
+    "station_opposite",
     "Gauge", "gauge_series", "gauges_to_frame",
     "load_external", "merge_on_time", "TimeOffset", "fit_time_offset",
 ]

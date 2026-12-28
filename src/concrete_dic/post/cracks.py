@@ -139,3 +139,68 @@ def trace_crack(strain: StrainField, rough_line, image: int = -1, search_px: flo
     band = np.where(np.isnan(band) & ~lost[:, None], 0.0, band)
     xy[lost] = np.nan
     return CrackPath(s, xy, normal, band)
+
+
+def find_branches(strain: StrainField, path: CrackPath, reach_px: float, image: int = -1,
+                  threshold: float = 2e-3, component: str = "e1",
+                  crack_quality: float | None = 0.95,
+                  min_length_px: float | None = None) -> list[CrackPath]:
+    """Other branches of a traced crack, found by looking sideways from it.
+
+    At every station the strain map is searched along the normal, out to ``reach_px`` on both
+    sides, for the next cracked zone behind a strip of sound concrete. Neighbouring finds are
+    joined to a line, and the line is traced like any other crack.
+
+    Only zones connected to the traced crack on the map count as branches; a separate crack
+    beside it does not. Connected on a grid map does not prove one crack: look at the result.
+
+    min_length_px : shortest branch (default 6 grid steps)
+    Returns the branches, longest first, in the direction of ``path``.
+    """
+    h = float(strain.x[1] - strain.x[0])
+    need = 6 * h if min_length_px is None else min_length_px
+    cls = crack_classes(strain, image, threshold, component, crack_quality)
+    label, _ = ndimage.label((cls == CRACKED) | (cls == FAILED), structure=np.ones((3, 3)))
+
+    def at(xy):
+        c = np.round((xy[..., 0] - strain.x[0]) / h).astype(int)
+        r = np.round((xy[..., 1] - strain.y[0]) / h).astype(int)
+        inside = (c >= 0) & (c < label.shape[1]) & (r >= 0) & (r < label.shape[0])
+        return np.where(inside, label[np.clip(r, 0, label.shape[0] - 1),
+                                      np.clip(c, 0, label.shape[1] - 1)], 0)
+
+    own = np.unique(at(path.xy[path.found]))
+    own = own[own > 0]
+    o = np.arange(0, reach_px + h / 8, h / 4)
+    out = []
+    for side, sign in enumerate((-1, 1)):
+        hits = []                                          # (station, point)
+        for i in np.flatnonzero(path.found):
+            on = at(path.xy[i] + sign * o[:, None] * path.normal[i])
+            k = int(np.searchsorted(o, path.band_px[i, side]))
+            while k < len(o) and on[k]:                    # to the end of the traced branch
+                k += 1
+            start = k
+            while k < len(o) and not on[k]:                # sound concrete
+                k += 1
+            if k == len(o) or o[k] - o[start] < h or not np.isin(on[k], own):
+                continue
+            end = k
+            while end < len(o) and on[end]:
+                end += 1
+            hits.append((i, path.xy[i] + sign * (o[k] + o[end - 1]) / 2 * path.normal[i]))
+        chain = []
+        for hit in hits + [None]:
+            if chain and (hit is None or hit[0] - chain[-1][0] > 3
+                          or np.hypot(*(hit[1] - chain[-1][1])) > 3 * h * (hit[0] - chain[-1][0])):
+                line = [chain[0][1]]                       # points at least 2 steps apart
+                for _, p in chain[1:]:
+                    if np.hypot(*(p - line[-1])) >= 2 * h:
+                        line.append(p)
+                if len(line) >= 2 and np.hypot(*np.diff(line, axis=0).T).sum() >= need:
+                    out.append(trace_crack(strain, line, image, 2 * h, threshold, component,
+                                           crack_quality=crack_quality))
+                chain = []
+            if hit is not None:
+                chain.append(hit)
+    return sorted(out, key=lambda b: -b.s[-1])
